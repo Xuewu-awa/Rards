@@ -215,7 +215,7 @@ function go(tab) {
   }
   if (tab === 'changelog') loadChangelog();
   if (tab === 'logs') { bridge('kmodCrash'); bridge('kmodLog', 200); }
-  if (tab === 'settings') { bridge('kmodStatus'); radsRender(); typeKongxiang(); }
+  if (tab === 'settings') { bridge('kmodStatus'); bridge('kmodUpdateStatus'); radsRender(); typeKongxiang(); }
   dbg('tab ' + tab);
 }
 
@@ -1221,6 +1221,7 @@ function updateOnStatus(json) {
   S.update = {
     dir: d.dir, free: d.free, hasKey: d.hasKey, cert: d.cert,
     localVersion: d.localVersion, localCode: d.localCode,
+    tempBytes: d.tempBytes || 0, tempCount: d.tempCount || 0,
     remoteVersion: (S.update || {}).remoteVersion,
     remoteCode: (S.update || {}).remoteCode,
     percent: (S.update || {}).percent || 0,
@@ -1229,6 +1230,26 @@ function updateOnStatus(json) {
     busy: (S.update || {}).busy || false
   };
   renderUpdate();
+  renderTemp(d.tempBytes || 0, d.tempCount || 0);
+}
+
+/** 「临时文件」那一行：update/ 里留着多少（自更新打好的 1.2 GB 也算） */
+function renderTemp(bytes, count) {
+  var el = $('#tempSize');
+  if (!el) return;
+  el.textContent = bytes > 0 ? (fmtBytes(bytes) + ' · ' + count + ' 个') : '无';
+  el.classList.toggle('warn', bytes > 512 * 1024 * 1024);
+}
+
+function clearTempFiles() {
+  var u = S.update || {};
+  var tip = u.tempBytes > 0
+    ? ('删掉 update/ 里的临时文件（' + fmtBytes(u.tempBytes) + '，' + u.tempCount + ' 个）？\n' +
+       '正在下载的断点也会一起删，下次要重下。')
+    : 'update/ 里现在是空的。';
+  if (u.tempBytes > 0 && !confirm(tip)) return;
+  bridge('kmodUpdateClear');
+  toast('清掉了');
 }
 
 function updateOnProbe(json) {
@@ -1290,6 +1311,8 @@ function updateOnInstalled(json) {
     updateAppend('安装失败：' + (d.error || ''));
     renderUpdate();
     toast('安装失败：' + (d.error || ''));
+    // 同样的 ROM 坑：会话被系统安装器拒了，就换成「交给系统安装界面」
+    if (d.status != null && d.status !== 0) bridge('openInstallerFallback');
     return;
   }
   S.update.phase = '已交给系统安装器';
@@ -1504,7 +1527,16 @@ function radsOnInstalled(json) {
     r.detail = d.error || '安装器没装成';
     radsAppend('安装失败：' + r.detail);
     radsRender();
-    showError('RARDS 装不上', r.detail, r.detail, '原来的版本还在，可以再试一次。');
+    // 系统安装器把会话拒了（MIUI 常见：INSTALL_FAILED_ABORTED: User rejected permissions）：
+    // 包还在 update/ 里，改用系统安装界面让用户自己点「安装」
+    if (d.status != null && d.status !== 0) {
+      bridge('openInstallerFallback');
+      r.detail = r.detail + '（已改用系统安装界面，请在弹窗里点安装）';
+      radsRender();
+    }
+    showError('RARDS 装不上', r.detail, (d.error || '') + '\nstatus=' + (d.status == null ? '?' : d.status),
+      '原来的版本还在。包还在 update/ 里，可以点下面的按钮用系统安装器再装一次。',
+      { installer: true });
     return;
   }
   r.percent = 100;
@@ -1713,6 +1745,7 @@ function showError(title, sub, log, hint, opts) {
 
   var acts = '';
   if (errOpts.url) acts += '<button class="pbtn" data-err="url">打开下载页</button>';
+  if (errOpts.installer) acts += '<button class="pbtn" data-err="installer">用系统安装器装</button>';
   if (errOpts.activity) acts += '<button class="pbtn warn" data-err="unq">解除隔离</button>';
   if (errOpts.safe) acts += '<button class="pbtn" data-err="safe">退出安全模式</button>';
   acts += '<button class="pbtn" data-err="close">关闭</button>';
@@ -2001,6 +2034,8 @@ function bindEvents() {
   if (cr) cr.addEventListener('click', function () { radsCheck(true); });
   var cg = $('#setCheckGame');
   if (cg) cg.addEventListener('click', checkGameUpdate);
+  var stf = $('#setTempFiles');
+  if (stf) stf.addEventListener('click', clearTempFiles);
   // kmod 内嵌在包里：点它只是问一句上游，不单独换
   var ak = $('#aboutKmodRow');
   if (ak) ak.addEventListener('click', function () {
@@ -2090,6 +2125,7 @@ function bindEvents() {
     if (what === 'export') { bridge('exportDebugLog'); return; }
     if (what === 'close') { dismissError(); return; }
     if (what === 'url') { bridge('openInBrowser', String(errOpts.url || '')); return; }
+    if (what === 'installer') { bridge('openInstallerFallback'); dismissError(); return; }
     if (what === 'unq') {
       var act = String(errOpts.activity || ''), c = act.indexOf(':');
       if (c > 0) {
@@ -2522,6 +2558,11 @@ function selftest() {
     go('settings');
     ok('settings-two-checks', !!document.querySelector('#setCheckRads') &&
       !!document.querySelector('#setCheckGame') && document.querySelector('#setCheckKmod') === null);
+    ok('settings-temp-row', !!document.querySelector('#setTempFiles'));
+    renderTemp(1536 * 1024 * 1024, 2);
+    ok('temp-row-shows', /GB · 2 个/.test(document.querySelector('#tempSize').textContent));
+    renderTemp(0, 0);
+    ok('temp-row-empty', document.querySelector('#tempSize').textContent === '无');
     ok('rads-prog-hidden', document.querySelector('#radsProg').hidden === true);
     try { localStorage.removeItem('rads.skip'); } catch (e) {}
     radsOnCheck(JSON.stringify({

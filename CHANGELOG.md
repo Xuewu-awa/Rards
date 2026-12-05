@@ -3,6 +3,31 @@
 > 界面里的「设置 → 更新日志」读的是 `assets/changelog.json`；这份 Markdown 是给仓库 / 发布页看的，
 > 两边内容保持一致。版本号：RARDS 自己用 `KmodStore.RARDS_VERSION`，不跟游戏版本走。
 
+## V0.6.3 · 2026-12-06
+
+**修好端内安装：系统安装器那一关**
+
+- **真正的原因**：把 APK 交给 `PackageInstaller` 时，回执用的 `PendingIntent` 写成了
+  `FLAG_IMMUTABLE`。安装结果（`EXTRA_STATUS` / `EXTRA_STATUS_MESSAGE` / 拉起确认界面的
+  `EXTRA_INTENT`）是**系统**在发送时填进去的，IMMUTABLE 一律填不进来 —— 我们收到的永远是
+  默认的 `status=1 / message=null`，看起来就是「安装失败」，而且**确认弹窗根本拉不起来**。
+  改成 `FLAG_MUTABLE` 后就能收到 `STATUS_PENDING_USER_ACTION(-1)` 并拉起系统安装器了。
+- **会话补上包名**：`SessionParams.setAppPackageName(getPackageName())`。自我更新必须说明
+  「装的是哪个包」，否则 Android 12+/MIUI 按「装别人的包」处理。
+- **1.2 GB 的会话写入挪到后台线程**：以前在 UI 线程上搬包，界面卡十几秒，MIUI 直接判
+  「应用无响应」（`APP_SCOUT_HANG`）。
+- **MIUI 的兜底**：MIUI 14 会把这种「自己更新自己」的确认界面**瞬间拒掉**
+  （`INSTALL_FAILED_ABORTED: User rejected permissions`，45 ms 就返回）。这种情况自动改用
+  系统安装器界面（`ACTION_VIEW` + `file://`，先把 VmPolicy 的 file URI 检查关掉），
+  由用户在 MIUI 安装器里点「安装」—— 实测能装上。
+- **安装结果有日志**：`安装结果 status=… message=…` 进 logcat 和调试面板；打印单里直接能看到
+  是哪一步、哪条 `INSTALL_FAILED_*`。
+- **临时文件有主了**：设置 → 更新 →「临时文件」显示 `update/` 的占用（超 512 MB 标黄），
+  点一下清掉；装成功当场删产物，启动时把「已经装过的版本」留下的 1.2 GB 直接删。
+
+> 0.6.1 / 0.6.2 装不上的用户，这一次要**手动装一次 0.6.3**（下载页的 APK 或 adb），
+> 之后的版本就能在应用里自己更新了。
+
 ## V0.6.2 · 2026-12-06
 
 **界面减法：检查更新回到设置里，发现进底栏**

@@ -56,7 +56,7 @@ final class KmodStore {
     static final String KMOD_VERSION = "0.4.1";
 
     /** RARDS 自己的版本（APK 的 versionName 沿用游戏版本号，所以另立一个） */
-    static final String RARDS_VERSION = "0.6.2";
+    static final String RARDS_VERSION = "0.6.3";
 
     /** 一个模组最多记这么多条 pak，防病态包把列表撑爆 */
     private static final int MAX_MOD_PAKS = 2000;

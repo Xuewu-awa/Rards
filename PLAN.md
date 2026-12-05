@@ -55,6 +55,28 @@ RARDS 更新我们只检测、弹页面，用户点了才弄一个新的安装�
 
 ---
 
+## 0.6. 0.6.3：修端内安装（真机复现 + 真因）
+
+用户报「检查更新安装失败」。用连着的设备（Redmi 2312DRA50C / MIUI 14 / Android 14）复现，
+一路查到真因：
+
+| 现象 | 真因 | 修法 |
+|---|---|---|
+| 界面永远只收到「安装失败」，`status=1`、`message=null`，系统确认弹窗压根不出现 | 交给 `PackageInstaller` 的回执 `PendingIntent` 用了 `FLAG_IMMUTABLE`。安装结果（`EXTRA_STATUS` / `EXTRA_STATUS_MESSAGE` / 拉起确认界面的 `EXTRA_INTENT`）是**系统**发送时填的，IMMUTABLE 填不进去 → 我们永远拿到默认值 | 改 `FLAG_MUTABLE`（API 31+）。改完立刻收到 `STATUS_PENDING_USER_ACTION(-1)` |
+| 收到 `-1` 后 MIUI 的确认界面 45 ms 就自己关掉，回 `INSTALL_FAILED_ABORTED: User rejected permissions` | MIUI 14 会瞬间拒掉「自己更新自己」的安装会话（`com.miui.packageInstaller.InstallStart`），不给用户点 | 自动兜底：改用系统安装器界面（`ACTION_VIEW` + `file://`，先关掉 VmPolicy 的 file URI 检查）。实测 MIUI 的 `NewInstallerPrepareActivity → InstallProgressActivity` 正常装完（`onInstallFinished success:0`） |
+| 1.2 GB 写会话时界面卡十几秒，MIUI 报 `APP_SCOUT_HANG` | 会话写入跑在 UI 线程（`runOnUiThread`） | 整段搬到 `kmodExecutor`，每 256 MB 记一条调试日志 |
+| 会话没写明装的是哪个包 | 没调 `SessionParams.setAppPackageName()` | 补上（自我更新必须说明归属） |
+| `update/` 里堆着上次留下的 1.2 GB | 只有启动时「超过 6 小时才删」，装成功也不删 | 装成功当场删；启动时「文件版本 ≤ 当前版本」直接删；设置里加「临时文件」一行（占用 + 一键清，>512 MB 标黄） |
+
+怎么验的：设备上 `adb install` 同一份自更新产物能装上（说明包没问题）→ 用临时 hook 走 App 内的
+`installApk()` 复现 → 改一处验一次（`status=1` → `-1` → `-1` 后 45 ms 变 3 → 兜底后 MIUI 装完
+`lastUpdateTime` 变了）。**桌面端到端（PayloadTest / LiveCheck）测不出这一类问题**——它只验包，
+不验「系统安装器那一关」。
+
+> 0.6.1 / 0.6.2 装不上的用户要手动装一次 0.6.3（下载页或 adb），之后应用里就能自己更新。
+
+---
+
 ## 1. 0.6.0 做完了什么
 
 | 编号 | 事项 | 落在哪 | 怎么验的 |
@@ -187,6 +209,20 @@ RARDS-payload-<版本>.zip        几 MB，payload.json（内嵌，无 zip 段�
   发布时这台机器的代理（`127.0.0.1:7877`）对 `github.com` / `uploads.github.com` 的 TLS 时通时断：
   **API 和上传直接走（不走代理）反而稳**，1.23 GB 实测 **4.57 MB/s、269 秒**；
   `publish-release.ps1` 的 API 调用已带重试（`Api` / `FindRelease`，8 次），curl 上传带 `--retry 5`。
+- **0.6.3 已发（2026-12-06）**：<https://github.com/Xuewu-awa/Rards/releases/tag/v0.6.3>
+  （四个资产：`RARDS-0.6.3.apk` 1228.9 MB / `RARDS-payload-0.6.3.zip` 532.1 KB / `payload.json` /
+  `SHA256SUMS.txt`；digest 与本地一致）。出包记录：APK SHA-256 `d7bc09e7…3cf8ee`；
+  小包 3 个文件（`classes2.dex` / `assets/manager.html` / `assets/changelog.json`）；
+  桌面端到端 0.6.2 + 小包 → 产物与整包逐条目一致，7.5 秒；`LiveCheck` 打线上包 **15/15**。
+  上传 4.53 MB/s / 271 秒。
+- **0.6.3 的真机更新链路已经跑通**（这台设备：Redmi 2312DRA50C / MIUI 14）：装一个
+  `RARDS_VERSION=0.6.2` 的包 → 冷启动 2.6 秒后自动查 → 弹「RARDS 0.6.3 可用」（说明读的是
+  `assets/changelog.json`）→ 点「现在更新」→ 下 532 KB → 换文件 → 重签（8 秒）→ 会话写入（8 秒）
+  → MIUI 拒掉会话 → **自动弹 MIUI 安装器** → 点「继续安装」→ 装上
+  （`lastUpdateTime` 变了、`onInstallFinished success:0`）→ 重开显示 `0.6.3 · 已最新`，
+  启动清理把 `payload-0.6.3.zip` 和 `RARDS-self-0.6.3.apk`（1.2 GB）当场删掉。
+  > MIUI 14 会在安装器里先弹一句「未查询到此应用的 ICP 备案信息」，点「继续安装」即可
+  > —— 这是 ROM 对没备案的侧载包的政策，代码这边绕不过去。
 
 ---
 
@@ -194,10 +230,10 @@ RARDS-payload-<版本>.zip        几 MB，payload.json（内嵌，无 zip 段�
 
 | 项 | 现在到哪一步 | 怎么收尾 |
 |---|---|---|
-| 0.6.2 真机回归 | 桌面 + 无头验证全过（自检 50 条）；**没有连着的设备**（`adb devices` 空） | 按 [TESTING.md](TESTING.md)「五·五 / 五·六 / 五·七」走一遍，重点是设置里两行更新、发现进底栏、制作组、手写更新日志 |
-| 端内更新真机跑一遍 | 注入 / 签名 / 清单在桌面验证过；下载 + `PackageInstaller` 只能真机 | 装 0.6.2，进 设置 →「游戏更新」：检查 → 下载 → 注入 → 安装；失败时导出日志（`update/` 目录、安装器状态码都会进日志） |
-| RARDS 小包自更新的真机那一步 | 桌面端到端只差 `PackageInstaller`：0.6.1 + 小包 = 0.6.2 整包（逐条目一致），`apksigner verify` 通过 | 在真机上点设置那一行「RARDS 更新」：几 MB 下载 → 换文件 → 系统安装器确认 → 重开看版本；另外验「点稍后不再弹」「开应用 2–3 秒后自己查」 |
-| 真机网络下的发布源 | `api.github.com` 在国内常被墙；`Catalog.download` 有 `gh-proxy.com` 兜底，`queryRards` 只有直连 | 桌面已经用线上 release 走通（`LiveCheck` 15/15）；真机上再试一次，如果 `api.github.com` 不通，界面会显示「查不到」，这时需要给 release 元数据也加代理（TODO，见 §3.5） |
+| ~~RARDS 小包自更新的真机那一步~~ | **2026-12-06 真机跑通了**（0.6.2 标记包 → 自动查 → 弹窗 → 现在更新 → 换文件重签 → MIUI 拒会话 → 自动系统安装器 → 继续安装 → 0.6.3） | 已验；后面只要盯「继续安装 / ICP 弹窗」那一下 |
+| 0.6.2 / 0.6.3 界面真机回归 | 桌面 + 无头验证全过（自检 53 条）；真机上只点过设置页和更新弹窗 | 按 [TESTING.md](TESTING.md)「五·五 / 五·六」走一遍：发现底栏、制作组、手写更新日志、模组详情 |
+| 端内更新（游戏包）真机跑一遍 | 游戏包那条路**没在真机上走过**（RARDS 小包那条已经通了；两条都走 `installApk`，兜底逻辑相同） | 等官方出新版本时：设置 →「游戏更新」→ 检查 → 下载 1.2 GB → 注入 → 安装；失败时导出日志（`update/`、`INSTALL_FAILED_*` 都会进日志） |
+| 真机网络下的发布源 | `api.github.com` 在国内常被墙；`Catalog.download` 有 `gh-proxy.com` 兜底，`queryRards` 只有直连 | 这台设备开着代理时能正常查；没代理的机器靠 `gh-proxy` 兜底下载，元数据那一步仍是直连（TODO，见 §3.5） |
 | 真机网络下的模组索引 | 0.6.2 加了 jsDelivr 兜底（直连 → jsDelivr → gh-proxy），桌面三条都通 | 手机上断掉代理，进「发现」看能不能自己换到 jsDelivr；三条都不通时状态行会把三条线路的错误都列出来 |
 | R-5「打开安全模式会闪退」 | 一直没复现；`logs/app-crash.log` 已经会落盘 | 复现一次，`adb pull .../kmod/logs/app-crash.log` 给栈 |
 | 死代码清理的真机回归 | 编译 + 无头自检过；旧的作弊扫描 / 整合包预览删了 | 按「五·六」点一遍：安装 / 外部打开 / 开关 / 换序 / 删除 / 进游戏 / 闪退回启动器 / 导出日志 |

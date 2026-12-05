@@ -41,6 +41,12 @@ GitHub release（payload.json + RARDS-payload-x.y.z.zip，只有几 MB）
 - **每次打开应用查一次，之后每 2 小时一次**（静默）；有新版才弹「RARDS x.y.z 可用」，
   点过「稍后」的那一版不再弹。真正下载 / 换文件 / 安装要用户点「现在更新」——不偷偷装。
 - 进度就地显示在设置那块盘子里（下载 → 换文件 → 签名 → 安装），不再是「先去更新页」。
+- 装完那一刻就把 `update/` 里那份 1.2 GB 删掉；设置里还有一行「临时文件」显示占用、点一下清
+  （超 512 MB 标黄）；启动时「文件版本 ≤ 当前版本」留下的产物也会直接删。
+- **安装那一关**（0.6.3 修好的）：给系统安装器的回执 `PendingIntent` 必须是 `MUTABLE`，
+  否则系统填不进结果，界面永远是「安装失败」；MIUI 还会把「自己更新自己」的会话直接拒掉
+  （`INSTALL_FAILED_ABORTED`），这时自动改用系统安装器界面，用户在弹窗里点「安装」就行。
+  MIUI 14 会先弹一句「未查询到此应用的 ICP 备案信息」，点「继续安装」即可（ROM 政策，绕不过）。
 - 游戏数据（pak / `libUnreal.so`）**一个字节都不动**：小包换完，和整包出一份的结果逐条目一致
   （`tools/javatest/PayloadTest.java` 桌面验证到 CRC 级）。
 - 峰值要 ≈2.6 GB 空闲（已装的包 1.2 GB + 新包 1.2 GB），不够会先提示；
@@ -154,13 +160,13 @@ python tools/inject.py --src kards.apk --out build/tmp/RARDS-base.apk
 pwsh -File tools/build.ps1 -ReleaseRepo Xuewu-awa/Rards
 
 # 3. 塞我们的东西 + 补 SEND / 装权限 / 拆进程 + 对齐 + 签名
-pwsh -File tools/make-apk.ps1 -Out out/RARDS-0.6.2.apk
+pwsh -File tools/make-apk.ps1 -Out out/RARDS-0.6.3.apk
 
 # 4. 一键出包：APK + 校验值 + release 说明 + 小包（端内自更新用）
 #    小包 = out\RARDS-<上一版>.apk → 这一版的差量，缺上一版就跳过
-pwsh -File tools/release.ps1 -Version 0.6.2
-pwsh -File tools/release.ps1 -Version 0.6.2 -From out/RARDS-0.6.1.apk   # 指定上一版
-pwsh -File tools/release.ps1 -Version 0.6.2 -Publish                    # 装了 gh 才真发
+pwsh -File tools/release.ps1 -Version 0.6.3
+pwsh -File tools/release.ps1 -Version 0.6.3 -From out/RARDS-0.6.2.apk   # 指定上一版
+pwsh -File tools/release.ps1 -Version 0.6.3 -Publish                    # 装了 gh 才真发
 ```
 
 官方包：<https://res-apkrds.kards.com.cn/download/cbd/kards.apk>（仓库里那份 `kards.apk` 就是它，

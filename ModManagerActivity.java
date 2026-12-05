@@ -10,11 +10,13 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StrictMode;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.util.Log;
@@ -143,6 +145,9 @@ public class ModManagerActivity extends Activity {
      * 靠它决定回 {@code updateOnInstalled} 还是 {@code radsOnInstalled}。
      */
     private volatile String installCallback = "updateOnInstalled";
+
+    /** 正在交给安装器的那份包：装成功后连它自己和小包一起删掉，别在 update/ 里堆 1.2 GB */
+    private volatile File pendingInstallFile;
 
     // ==================== 包名 / 路径解析 ====================
     
@@ -1317,6 +1322,9 @@ public class ModManagerActivity extends Activity {
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
                         PackageInstaller.STATUS_FAILURE);
                 String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                Log.i("ModManager", "安装结果 status=" + status + " message=" + message);
+                recordDebugLog("安装结果 status=" + status
+                        + (message == null || message.isEmpty() ? "" : "：" + message));
 
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -1324,8 +1332,10 @@ public class ModManagerActivity extends Activity {
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try {
                             startActivity(confirm);
+                            recordDebugLog("拉起安装确认界面");
                         } catch (Throwable t) {
                             Log.w("ModManager", "拉起安装确认界面失败", t);
+                            recordDebugLog("拉起安装确认界面失败：" + t);
                         }
                     }
                     JSONObject o = new JSONObject();
@@ -1343,6 +1353,21 @@ public class ModManagerActivity extends Activity {
                 updateRunning = false;
                 String callback = installCallback;
                 installCallback = "updateOnInstalled";
+                File installed = pendingInstallFile;
+                if (status == PackageInstaller.STATUS_SUCCESS) {
+                    pendingInstallFile = null;
+                    // 装成了：update/ 里那份 1.2 GB 的产物 + 小包就不用留了
+                    if (installed != null && installed.exists() && !installed.delete()) {
+                        Log.w("ModManager", "装完删不掉 " + installed.getAbsolutePath());
+                    }
+                    kmodExecutor.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            RardsUpdater.clearSelfUpdate(ModManagerActivity.this);
+                            notifyUpdateStatus();
+                        }
+                    });
+                }
                 JSONObject o = new JSONObject();
                 try {
                     o.put("ok", status == PackageInstaller.STATUS_SUCCESS);
@@ -1391,6 +1416,51 @@ public class ModManagerActivity extends Activity {
                 runJavascript(mainWebView, callback + "(" + toJsString(json) + ")");
             }
         });
+    }
+
+    /** 把 update/ 的状态推给界面（背景线程调用，别在 UI 线程扫目录） */
+    private void notifyUpdateStatus() {
+        JSONObject o = RardsUpdater.status(ModManagerActivity.this);
+        try {
+            o.put("busy", updateRunning);
+        } catch (Exception ignored) {
+            // ignore
+        }
+        notifyUpdate("updateOnStatus", o);
+    }
+
+    /**
+     * 兜底：把打好的包交给系统安装器界面（{@code ACTION_VIEW} + {@code file://}）。
+     *
+     * <p>主路径是 {@link PackageInstaller} 会话，但有些 ROM（实测 MIUI 14）会用
+     * {@code INSTALL_FAILED_ABORTED: User rejected permissions} 直接把这会话拒掉，
+     * 连确认界面都不给看。这时把 APK 丢给系统安装器（用户自己点「安装」）还能装上。
+     *
+     * <p>{@code file://} 在 targetSdk ≥ 24 会被 StrictMode 拦成
+     * {@code FileUriExposedException}，所以先把 VmPolicy 的这条检查关掉 ——
+     * 交出去的只是我们自己刚打的那个包，不涉及用户数据。
+     *
+     * @return true 表示系统安装器已经被拉起（装没装由用户在系统界面里决定）
+     */
+    private boolean openWithSystemInstaller(final File apk) {
+        if (apk == null || !apk.isFile()) {
+            recordDebugLog("没有可交给系统安装器的包");
+            return false;
+        }
+        try {
+            StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
+            view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(view);
+            recordDebugLog("改用系统安装器打开：" + apk.getName());
+            notifyUpdateStage("安装", "改用系统安装器：在弹窗里点「安装」");
+            return true;
+        } catch (Throwable t) {
+            Log.e("ModManager", "打开系统安装器失败", t);
+            recordDebugLog("打开系统安装器失败：" + t);
+            return false;
+        }
     }
 
     private void notifyUpdateStage(final String phase, final String detail) {
@@ -1554,26 +1624,39 @@ public class ModManagerActivity extends Activity {
         installApk(apk, "updateOnInstalled");
     }
 
-    /** @param callback 安装结果 / 待确认 / 失败时回给界面的 JS 函数名 */
+    /**
+     * @param callback 安装结果 / 待确认 / 失败时回给界面的 JS 函数名
+     */
     private void installApk(final File apk, final String callback) {
         installCallback = callback;
-        runOnUiThread(new Runnable() {
+        pendingInstallFile = apk;
+        // 写会话要把整个包（1.2 GB）搬进 /data/app/vmdl*.tmp，放 UI 线程会卡死界面、
+        // MIUI 还会判「应用无响应」—— 所以整段都丢到 kmodExecutor 上。
+        kmodExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                PackageInstaller.Session session = null;
+                int sessionId = -1;
                 try {
                     if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                        Intent grant = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:" + getPackageName()));
-                        grant.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(grant);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    Intent grant = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                            Uri.parse("package:" + getPackageName()));
+                                    grant.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    startActivity(grant);
+                                } catch (Throwable t) {
+                                    Log.w("ModManager", "打开「安装未知应用」设置失败", t);
+                                }
+                            }
+                        });
                         updateRunning = false;
                         JSONObject o = new JSONObject();
-                        try {
-                            o.put("ok", false);
-                            o.put("error", "先去系统设置里允许 RARDS 安装应用，再回来点安装");
-                        } catch (Exception ignored) {
-                            // ignore
-                        }
+                        o.put("ok", false);
+                        o.put("error", "先去系统设置里允许 RARDS 安装应用，再回来点安装");
+                        recordDebugLog("安装中止：没有「安装未知应用」权限");
                         notifyUpdate(callback, o);
                         installCallback = "updateOnInstalled";
                         return;
@@ -1582,37 +1665,69 @@ public class ModManagerActivity extends Activity {
                     PackageInstaller installer = getPackageManager().getPackageInstaller();
                     PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                    // 自我更新必须写明「装的是哪个包」：不写的话会话没有归属，
+                    // MIUI / Android 12+ 会在提交时按「装别人的包」处理，直接失败
+                    params.setAppPackageName(getPackageName());
+                    params.setInstallReason(PackageManager.INSTALL_REASON_USER);
                     params.setSize(apk.length());
-                    int sessionId = installer.createSession(params);
-                    PackageInstaller.Session session = installer.openSession(sessionId);
-                    FileInputStream in = null;
+                    sessionId = installer.createSession(params);
+                    recordDebugLog("安装会话 " + sessionId + "：" + apk.getName()
+                            + " " + fmtBytes(apk.length()));
+                    session = installer.openSession(sessionId);
+
+                    InputStream in = null;
                     OutputStream out = null;
                     try {
                         in = new FileInputStream(apk);
                         out = session.openWrite("base.apk", 0, apk.length());
                         byte[] buf = new byte[1 << 20];
+                        long copied = 0;
+                        long nextReport = 256L * 1024 * 1024;
                         int n;
                         while ((n = in.read(buf)) > 0) {
                             out.write(buf, 0, n);
+                            copied += n;
+                            if (copied >= nextReport) {
+                                recordDebugLog("写安装会话 " + fmtBytes(copied) + " / "
+                                        + fmtBytes(apk.length()));
+                                nextReport += 256L * 1024 * 1024;
+                            }
                         }
                         session.fsync(out);
                     } finally {
                         if (in != null) try { in.close(); } catch (Exception ignored) { }
                         if (out != null) try { out.close(); } catch (Exception ignored) { }
-                        try { session.close(); } catch (Exception ignored) { }
                     }
 
                     Intent result = new Intent(installResultAction());
                     result.setPackage(getPackageName());
+                    // ⚠️ 必须是 MUTABLE：安装结果（EXTRA_STATUS / EXTRA_STATUS_MESSAGE /
+                    // EXTRA_INTENT）是**系统**在发送时填进去的，IMMUTABLE 会让它填不进来，
+                    // 我们收到的永远是默认的 STATUS_FAILURE(1) + message=null —— 看起来就是
+                    // 「安装失败」，其实系统连确认弹窗都没能让我们拉起（0.6.2 之前就是这个坑）。
+                    int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        pendingFlags |= PendingIntent.FLAG_MUTABLE;
+                    }
                     PendingIntent pending = PendingIntent.getBroadcast(ModManagerActivity.this, 0,
-                            result, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                            result, pendingFlags);
                     session.commit(pending.getIntentSender());
+                    Log.i("ModManager", "安装会话已提交 " + sessionId);
                     recordDebugLog("端内更新：已提交安装会话 " + sessionId);
                     notifyUpdateStage("安装", "已交给系统安装器，等它弹窗");
                 } catch (Throwable t) {
                     Log.e("ModManager", "提交安装失败", t);
+                    if (sessionId > 0) {
+                        try { getPackageManager().getPackageInstaller().abandonSession(sessionId); }
+                        catch (Throwable ignored) { }
+                    }
+                    recordDebugLog("提交安装失败：" + (t.getMessage() == null ? t : t.getMessage()));
                     failUpdate("提交安装失败：" + (t.getMessage() == null ? t : t.getMessage()),
                             "包还在 update/ 里，可以重新来一次。");
+                } finally {
+                    if (session != null) {
+                        try { session.close(); } catch (Exception ignored) { }
+                    }
                 }
             }
         });
@@ -1746,6 +1861,10 @@ public class ModManagerActivity extends Activity {
                                 "已经是最新就不用更新；想重装可以下完整包。");
                         return;
                     }
+
+                    // 上一次的产物（1.2 GB 的 RARDS-self-*.apk 和小包）先清掉，
+                    // 免得「空间不够」是被自己上次留下的包撑出来的
+                    RardsUpdater.clearSelfUpdate(ModManagerActivity.this);
 
                     File base = new File(getApplicationInfo().sourceDir);
                     long need = RardsUpdater.selfUpdateNeed(base.length());
@@ -2307,13 +2426,7 @@ public void openInBrowser(final String url) {
             kmodExecutor.execute(new Runnable() {
                 @Override
                 public void run() {
-                    JSONObject o = RardsUpdater.status(ModManagerActivity.this);
-                    try {
-                        o.put("busy", updateRunning);
-                    } catch (Exception ignored) {
-                        // ignore
-                    }
-                    kmodNotify("updateOnStatus", o.toString());
+                    notifyUpdateStatus();
                 }
             });
         }
@@ -2383,6 +2496,21 @@ public void openInBrowser(final String url) {
         public void radsCancel() {
             Catalog.cancel();
             RardsSelfUpdate.cancel();
+        }
+
+        /** 会话装不上时，界面上的「用系统安装器装」：把刚打好的包交给系统安装器界面 */
+        @JavascriptInterface
+        public void openInstallerFallback() {
+            final File apk = pendingInstallFile;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!openWithSystemInstaller(apk)) {
+                        Toast.makeText(ModManagerActivity.this,
+                                "没有可安装的包了，重新点一次更新试试", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
         }
 
         // ==================== kmod 上游检查（关于 → kmod 加载器） ====================

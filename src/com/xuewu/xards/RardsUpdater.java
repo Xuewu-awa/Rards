@@ -2,6 +2,7 @@ package com.xuewu.xards;
 
 import android.content.Context;
 import android.os.StatFs;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -101,16 +102,29 @@ final class RardsUpdater {
             files.put("part", partFile(ctx).exists() ? partFile(ctx).length() : 0);
             files.put("official", officialFile(ctx).exists() ? officialFile(ctx).length() : 0);
             long signed = 0L;
+            long tempBytes = 0L;
+            int tempCount = 0;
             File[] kids = d.listFiles();
             if (kids != null) {
                 for (File f : kids) {
-                    if (f.isFile() && f.getName().startsWith("RARDS-") && f.getName().endsWith(".apk")) {
+                    if (!f.isFile()) {
+                        continue;
+                    }
+                    String name = f.getName();
+                    if (name.startsWith("RARDS-") && name.endsWith(".apk")) {
                         signed = Math.max(signed, f.length());
+                    }
+                    if (isTempName(name)) {
+                        tempBytes += f.length();
+                        tempCount++;
                     }
                 }
             }
             files.put("signed", signed);
             out.put("files", files);
+            // 界面上「临时文件」那一行：点一下就能清（含自更新留下的 1.2 GB）
+            out.put("tempBytes", tempBytes);
+            out.put("tempCount", tempCount);
             long need = OfficialPackage.SIZE > 0
                     ? OfficialPackage.SIZE * SPACE_FACTOR : 3L * 1024 * 1024 * 1024;
             out.put("need", Math.max(need, MIN_FREE_BYTES));
@@ -125,24 +139,63 @@ final class RardsUpdater {
         return out;
     }
 
-    /** 启动时清理：上次留下的 .part / unsigned / 旧的注入产物 / 自更新小包，超过 6 小时就删 */
+    /**
+     * 启动时清理 update/：
+     *
+     * <p>规则三条，从狠到松：
+     * <ol>
+     *   <li><b>已经装上的版本</b>：{@code RARDS-self-x.y.z.apk} / {@code payload-x.y.z.zip}
+     *       里的版本 ≤ 当前 {@link KmodStore#RARDS_VERSION}，说明那一版已经装上了，
+     *       这两个文件就是纯垃圾（一个 1.2 GB），**当场删**；</li>
+     *   <li>已经出好的包 / 小包（{@code RARDS-*} / {@code payload-*}）：留 1 小时
+     *       （给「刚打完包、系统安装器还在装」留时间）；</li>
+     *   <li>断点续传用的 {@code .part} / {@code .unsigned}：留 6 小时。</li>
+     * </ol>
+     */
     static void cleanup(Context ctx) {
         File d = dir(ctx);
         File[] kids = d.listFiles();
         if (kids == null) {
             return;
         }
-        long cutoff = System.currentTimeMillis() - 6L * 60 * 60 * 1000;
+        long now = System.currentTimeMillis();
+        long resumeCutoff = now - 6L * 60 * 60 * 1000;
+        long productCutoff = now - 60L * 60 * 1000;
         for (File f : kids) {
             if (!f.isFile()) {
                 continue;
             }
             String name = f.getName();
-            boolean temp = isTempName(name);
-            if (temp && f.lastModified() < cutoff) {
+            if (!isTempName(name)) {
+                continue;
+            }
+            if (isSelfUpdateArtifact(name)) {
+                String version = versionInName(name);
+                if (version != null
+                        && KmodStore.compareVersion(KmodStore.RARDS_VERSION, version) >= 0) {
+                    // 这一版已经装上了，产物 / 小包不用留
+                    Log.i(TAG, "已装到 " + KmodStore.RARDS_VERSION + "，删掉 " + name);
+                    f.delete();
+                    continue;
+                }
+            }
+            long cutoff = isProduct(name) ? productCutoff : resumeCutoff;
+            if (f.lastModified() < cutoff) {
                 f.delete();
             }
         }
+    }
+
+    /** 自更新的两个文件：打好的新包 / 下载的小包 */
+    private static boolean isSelfUpdateArtifact(String name) {
+        return name.startsWith("RARDS-self-") || name.startsWith("payload-");
+    }
+
+    /** 从文件名里认 x.y.z（认不出返回 null） */
+    private static String versionInName(String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([0-9]+\\.[0-9]+\\.[0-9]+)").matcher(name == null ? "" : name);
+        return m.find() ? m.group(1) : null;
     }
 
     /** 用户点了「取消下载 / 清掉临时文件」 */
@@ -157,6 +210,34 @@ final class RardsUpdater {
                 f.delete();
             }
         }
+    }
+
+    /**
+     * 只清「自更新的产物」：打好的新包（{@code RARDS-self-*.apk}）和下载的小包
+     * （{@code payload-*.zip}）。
+     *
+     * <p>装成功那一刻调用；新一次更新开始前也调用一次（上一次留下的 1.2 GB 白占地方）。
+     * 不动 {@code .part}（另一个下载还在续传）和游戏整包的注入产物。
+     */
+    static void clearSelfUpdate(Context ctx) {
+        File d = dir(ctx);
+        File[] kids = d.listFiles();
+        if (kids == null) {
+            return;
+        }
+        for (File f : kids) {
+            String name = f.getName();
+            if (f.isFile() && (name.startsWith("RARDS-self-") || name.startsWith("payload-"))) {
+                if (!f.delete()) {
+                    Log.w(TAG, "删不掉 " + f.getAbsolutePath());
+                }
+            }
+        }
+    }
+
+    /** 这一堆里哪些是「已经出好的包 / 小包」（可以早点删），哪些是断点（留久一点） */
+    private static boolean isProduct(String name) {
+        return name.startsWith("RARDS-") || name.startsWith("payload-");
     }
 
     /** update/ 里哪些文件算临时（官方包、断点、注入产物、自更新小包与自更新产物） */

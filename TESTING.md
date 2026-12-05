@@ -1,6 +1,6 @@
-# 真机测试清单（Niko OS 界面 · 0.6.2）
+# 真机测试清单（Niko OS 界面 · 0.6.3）
 
-产物：`out/RARDS-0.6.2.apk`（**官方 1.61.27596 原包** → `tools/inject.py` 注入 → RARDS 启动器 +
+产物：`out/RARDS-0.6.3.apk`（**官方 1.61.27596 原包** → `tools/inject.py` 注入 → RARDS 启动器 +
 kmod 0.4.1 + 端内注入器，约 1229 MB，AOSP testkey 重签）。底包是官方包，不是以前那个渠道包。
 
 > 0.6 新增的几页（模组详情 / 发现 / 游戏更新 / 更新日志）在下面「五·五」一节；
@@ -31,7 +31,7 @@ python tools/build-ui.py
 ## 安装
 
 ```bash
-adb install -r out/RARDS-0.6.2.apk
+adb install -r out/RARDS-0.6.3.apk
 ```
 
 签名和上一版一致，覆盖安装即可，应用数据保留。
@@ -419,7 +419,10 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 | 换文件 | 日志「换文件 0% → 99%」，1.2 GB 走磁盘速度（十几秒到一分钟） |
 | 签名 + 验证 | 日志「签名」「验证」；失败会说清是哪一步 |
 | 安装 | 系统安装器弹确认（第一次要允许「安装未知应用」）→ 点安装 |
+| **MIUI 下的兜底**（0.6.3 起） | 会话被系统拒掉（`INSTALL_FAILED_ABORTED`）时**自动弹 MIUI 安装器**：先「安装包扫描中」，再「未查询到此应用的 ICP 备案信息 → 继续安装」，点完装好；`lastUpdateTime` 变了，打印单里能看到 `status=…` |
+| 打印单 | 「RARDS 装不上」里带 `status=` 和 `INSTALL_FAILED_*`；下面有「用系统安装器装」按钮可以再试一次 |
 | 装完重开 | 设置页 / 关于页版本变成新的；模组 / pak / 日志都还在 |
+| 装完的临时文件 | `update/` 里那份 1.2 GB 当场删掉；没删掉的话下次启动也会删（「文件版本 ≤ 当前版本」） |
 | 取消 | 下载中点了马上停；换文件中点了这一步走完就停，不留半截包 |
 | 底包对不上 | 明确报「小包是给官方 X 底包的，你现在是 Y：请改用完整包」，不硬换 |
 | 失败回滚 | 原安装一个字节不动；`update/` 里的小包留着，重试不用再下 |
@@ -431,23 +434,23 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 # 小包单元测试（合成包：换 / 加 / 删 / 对齐 / 校验 / 4 种失败路径，25 条）
 java -cp "temp\paytest;build\javac;<apksigner.jar>" com.xuewu.xards.PayloadTest
 
-# 真包端到端：0.6.1 + 小包 → 和整包 0.6.2 逐条目一致（名字 / 大小 / CRC）
+# 真包端到端：0.6.2 + 小包 → 和整包 0.6.3 逐条目一致（名字 / 大小 / CRC）
 java -cp "temp\paytest;build\javac;<apksigner.jar>" com.xuewu.xards.PayloadTest `
-  --base out/RARDS-0.6.2.apk --payload out/payload/RARDS-payload-0.6.2.zip `
-  --out temp/paytest/RARDS-self-0.6.2.apk --compare out/RARDS-0.6.2.apk
+  --base out/RARDS-0.6.2.apk --payload out/payload/RARDS-payload-0.6.3.zip `
+  --out temp/paytest/RARDS-self-0.6.3.apk --compare out/RARDS-0.6.3.apk
 ```
 
-实测：**7.9 秒**把 0.6.1 换成 0.6.2（换了 4 个文件：`classes2.dex` / `assets/manager.html` /
-`assets/changelog.json` / `assets/text`，加 0 个、删 0 个），小包 532.1 KB，产物和整包
+实测：**7.5 秒**把 0.6.2 换成 0.6.3（换了 3 个文件：`classes2.dex` / `assets/manager.html` /
+`assets/changelog.json`，加 0 个、删 0 个），小包 532.1 KB，产物和整包
 `compare-same-bytes` 全绿，`apksigner verify` 通过（v3）。
-手机上还要多过一关：`PackageInstaller` 的签名 / versionCode 检查（真机那几条在上面）。
+**桌面测不出「系统安装器那一关」**（0.6.2 装不上就是这一关），所以真机必须走到「点安装 → 装上」。
 
 线上 release 也验过（v0.6.1 发布时 15 条全 PASS；v0.6.2 发布后同样是 **15/15**）：
 
 ```powershell
 javac -encoding UTF-8 -nowarn -cp "build\javac;<apksigner.jar>;<android.jar>" -d temp\live tools\javatest\LiveCheck.java
 java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.LiveCheck `
-  --base out/RARDS-0.6.1.apk --compare out/RARDS-0.6.2.apk
+  --base out/RARDS-0.6.1.apk --compare out/RARDS-0.6.3.apk
 ```
 
 期望版本号从 `--compare` 的文件名（`RARDS-x.y.z.apk`）认；想显式给就加
@@ -464,9 +467,9 @@ java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.L
 | 现象 | 关键信息 |
 |---|---|
 | 进游戏没变化 | `adb logcat -s ModManager:V` 找 `kmod: libkmod.so 已加载（游戏进程 com.xuewu.xards）` |
-| 报 `UnsatisfiedLinkError` | `.so` 没进 APK 或 ABI 不对：`unzip -l out/RARDS-0.6.2.apk \| grep libkmod` |
+| 报 `UnsatisfiedLinkError` | `.so` 没进 APK 或 ABI 不对：`unzip -l out/RARDS-0.6.3.apk \| grep libkmod` |
 | 加载了但游戏里没 Mods 标签 | `kmod.log` 里有没有 `this game build is not supported` |
-| **游戏崩了还是掉桌面** | `adb shell "ps -A \| grep xuewu"` 里有没有 `:launcher`；没有就是清单没拆进程（`aapt2 dump xmltree --file AndroidManifest.xml out/RARDS-0.6.2.apk \| grep process`） |
+| **游戏崩了还是掉桌面** | `adb shell "ps -A \| grep xuewu"` 里有没有 `:launcher`；没有就是清单没拆进程（`aapt2 dump xmltree --file AndroidManifest.xml out/RARDS-0.6.3.apk \| grep process`） |
 | 点「进入游戏」没反应 / 报 `ActivityNotFound` | 清单里缺 `com.xuewu.xards.BootstrapActivity`（`tools/patch-manifest.py` 应该在出包时插进去） |
 | 进了游戏但 kmod 没加载 | 看 `BootstrapActivity` 有没有跑：`adb logcat -s ModManager:V \| grep bootstrap` |
 | **RARDS 自己闪退** | `adb pull /sdcard/Android/media/com.xuewu.xards/kmod/logs/app-crash.log`（含完整栈）；导出日志里也会带 |
@@ -480,7 +483,7 @@ java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.L
 | 像素字没出来 | 看是不是 `.pix` 的 `data-pix` 拼错；`tools/build-ui.py` 会做 id 自检，但不会查 `data-pix` |
 | 模组装进去但游戏里没有 | 文件名必须以 `.kmod` 结尾（kmod 只扫这个后缀），且包里 `mod.json` 的 `id` 要合法 |
 
-界面自检（无头 Edge，50 条）：
+界面自检（无头 Edge，53 条）：
 
 ```powershell
 python tools/build-ui.py
