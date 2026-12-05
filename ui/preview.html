@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RARDS 预览</title>
+<style>
+  html,body{margin:0;height:100%;background:#141019}
+  iframe{display:block;width:420px;height:935px;border:0;background:#08070f}
+</style>
+</head>
+<body>
+<iframe id="frame" src="preview/manager.html?demo=1&nowelcome=1&noerror"></iframe>
+<script>
+  // 用法：preview.html?q=tab%3Dlogs%26demo%3D1%26nowelcome%3D1
+  var m = location.search.match(/[?&]q=([^&]*)/);
+  if (m) document.getElementById('frame').src = 'preview/manager.html?' + decodeURIComponent(m[1]);
+</script>
+</body>
+</html>

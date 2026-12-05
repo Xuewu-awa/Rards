@@ -1,0 +1,5 @@
+kmod loader 0.4.1 (release, arm64-v8a)
+upstream: https://github.com/CCB-TEAM/KMod-Loader-Android  tag installer-v0.2.2
+source:   kmod-installer-v0.2.2.apk  (sha256 9b5867cd243b873c3a00472f3c2d372c3198c090db1c92309135c8f8ab296bb9)
+files:    assets/libkmod.so (5608 B), assets/libkmodcore.so (3534168 B)
+license:  MIT

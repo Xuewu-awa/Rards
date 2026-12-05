@@ -1,21 +1,27 @@
 package com.xuewu.xards;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
+import android.content.pm.PackageInstaller;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
-import android.util.Base64;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -28,33 +34,21 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileFilter;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
-import java.security.MessageDigest;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 public class ModManagerActivity extends Activity {
     
@@ -62,183 +56,148 @@ public class ModManagerActivity extends Activity {
     private WebView loadingWebView;
     private FrameLayout container;
     
-    private static final int FILE_SELECT_CODE = 100;
-    private static final int FILE_SELECT_VIDEO_CODE = 101;
-    private static final int FILE_SELECT_AUDIO_CODE = 102;
     private static final int FILE_EXPORT_LOG_CODE = 103;
+    private static final int FILE_SELECT_KMOD_CODE = 105;
     
-    private static final String GAME_PACKAGE = "com.xuewu.xards";
-    private static final String GAME_ACTIVITY = "com.epicgames.unreal.SplashActivity";
-    private static final String GAME_PAK_PATH = "/data/data/com.xuewu.xards/files/UnrealGame/kards/Engine/Content/Paks/";
+    // 启动游戏用的目标 Activity 类名（com.epicgames.unreal.SplashActivity）现在写死在
+    // BootstrapActivity 里：启动器只负责启动 Bootstrap，游戏 Activity 由主进程那边拉起。
     
-    private List<ModInfo> modList = new ArrayList<>();
+    // 模组文件夹：/data/data/<当前包名>/files/UnrealGame/kards/Engine/Content/Paks/
+    // 只保留固定后缀，包名部分运行时拼接。
+    private String currentPackageName = null;
     
-    private static final List<String> BANNED_PATHS = Arrays.asList(
-        "Blueprints/Cards/",
-        "/Cards/"
-    );
-    private static final long MIN_PARALLEL_SCAN_SIZE = 16L * 1024 * 1024;
-    private static final int MAX_SCAN_THREADS = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
-    private static final int SCAN_BUFFER_SIZE = 64 * 1024;
-    private static final int MAX_BANNED_PATH_LENGTH = getMaxBannedPathLength();
-    private static final int SCAN_OVERLAP_SIZE = Math.max(0, MAX_BANNED_PATH_LENGTH - 1);
-    private static final long COPY_PROGRESS_UPDATE_INTERVAL_MS = 120L;
-    private static final int MAX_INSTALL_STACK_LINES = 18;
+    /** pak 索引缓存：路径|大小|时间 → 解析结果 */
+    /** pak 名字 → 资源路径哈希集合（用于冲突检测） */
+    
+    // 修改蓝图卡牌逻辑的模组，单独提示「请谨慎安装」
+    /** 弹窗里堆栈最多显示多少行；导出日志存档不受此限制 */
+    private static final int MAX_DIALOG_STACK_LINES = 60;
     private static final int MAX_DEBUG_LOG_HISTORY = 400;
     
-    private Map<String, Boolean> scanCache = new HashMap<>();
+    // 「Ready 阶段等太久」的看门狗：任意进度回调都会重置这个计时
+    private static final long READY_TIMEOUT_MS = 45L * 1000L;
+    // 错误弹窗里展示的最近日志行数
+    private static final int MAX_ERROR_LOG_LINES = 20;
+    
     private final Object debugLogLock = new Object();
     private final List<String> debugLogHistory = new ArrayList<>();
     private String pendingDebugLogExportContent;
     
-    private MediaPlayer mediaPlayer;
-    private float currentVolume = 0.2f;
+    // 整合包预览：暂停等待用户确认
+    
+    /** 背景音乐是我们自己按停的（进游戏 / 切后台），回来时要接着放 */
     
     private static final String PREF_NAME = "RARDS_Settings";
-    private static final String PREF_VIDEO_VOLUME = "video_volume";
-    private static final String PREF_VIDEO_PATH = "video_path";
-    private static final String PREF_AUDIO_PATH = "audio_path";
-    private static final String PREF_THEME_PRESET = "theme_preset";
     private static final String PREF_KONGXIANG_HISTORY = "kongxiang_history";
     private SharedPreferences sharedPreferences;
     
-    private String currentVideoPath = "file:///android_asset/video.mp4";
-    private String currentAudioPath = null;
-    private String currentThemePreset = "mint";
     
     private boolean webViewLoaded = false;
     private Intent pendingIntent = null;
     private boolean isProcessing = false;
     
-    private ExecutorService copyExecutor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
-
-    private static int getMaxBannedPathLength() {
-        int maxLength = 0;
-        for (String path : BANNED_PATHS) {
-            maxLength = Math.max(maxLength, path.length());
-        }
-        return maxLength;
-    }
-    
-    // ==================== 缓存相关 ====================
-    
-    private static class SimpleCrypto {
-        private static final byte[] KEY = {(byte)0x5A, (byte)0x3F, (byte)0x2C, (byte)0x7E, (byte)0x1B, (byte)0x4D, (byte)0x6A, (byte)0x8F};
-        
-        public static String encrypt(String data) {
-            try {
-                byte[] bytes = data.getBytes("UTF-8");
-                for (int i = 0; i < bytes.length; i++) {
-                    bytes[i] = (byte)(bytes[i] ^ KEY[i % KEY.length]);
-                }
-                return Base64.encodeToString(bytes, Base64.NO_WRAP);
-            } catch (Exception e) {
-                return data;
-            }
-        }
-        
-        public static String decrypt(String encrypted) {
-            try {
-                byte[] bytes = Base64.decode(encrypted, Base64.NO_WRAP);
-                for (int i = 0; i < bytes.length; i++) {
-                    bytes[i] = (byte)(bytes[i] ^ KEY[i % KEY.length]);
-                }
-                return new String(bytes, "UTF-8");
-            } catch (Exception e) {
-                return encrypted;
-            }
-        }
-    }
-    
-    private static class ModCache {
-        String md5;
-        boolean isCheat;
-        long lastScan;
-    }
-    
-    private static final String CACHE_FILE_NAME = "mod_scan_cache.dat";
-    private Map<String, ModCache> scanResultCache = new HashMap<>();
-    
-    private void loadModCache() {
-        try {
-            File cacheFile = new File(getFilesDir(), CACHE_FILE_NAME);
-            if (!cacheFile.exists()) {
-                Log.d("ModManager", "缓存文件不存在");
+    // 安装看门狗
+    private final Handler timeoutHandler = new Handler(Looper.getMainLooper());
+    private final AtomicLong lastProgressTime = new AtomicLong(0L);
+    private boolean watchdogArmed = false;
+    private final Runnable readyTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isProcessing) return;
+            if (System.currentTimeMillis() - lastProgressTime.get() < READY_TIMEOUT_MS) {
+                // 期间有过进度，重新计时
+                timeoutHandler.postDelayed(this, READY_TIMEOUT_MS);
                 return;
             }
-            
-            FileInputStream fis = new FileInputStream(cacheFile);
-            byte[] data = new byte[(int) cacheFile.length()];
-            fis.read(data);
-            fis.close();
-            
-            String json = SimpleCrypto.decrypt(new String(data, "UTF-8"));
-            JSONObject obj = new JSONObject(json);
-            JSONArray arr = obj.getJSONArray("caches");
-            
-            scanResultCache.clear();
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.getJSONObject(i);
-                ModCache cache = new ModCache();
-                cache.md5 = item.getString("md5");
-                cache.isCheat = item.getBoolean("isCheat");
-                cache.lastScan = item.getLong("lastScan");
-                scanResultCache.put(cache.md5, cache);
-            }
-            
-            Log.d("ModManager", "加载缓存成功: " + scanResultCache.size() + " 条");
-        } catch (Exception e) {
-            Log.e("ModManager", "加载缓存失败", e);
+            Log.e("ModManager", "安装超时：连续 " + (READY_TIMEOUT_MS / 1000) + " 秒没有进度回调");
+            recordDebugLog("安装超时：连续 " + (READY_TIMEOUT_MS / 1000) + " 秒未收到任何进度更新，已中止等待并返回主界面");
+            isProcessing = false;
+            watchdogArmed = false;
+            hideLoadingScreen();
+            // 超时不是异常，没有堆栈可给，只能靠应用日志说明卡在哪一步
+            showInstallErrorDialog(
+                    null,
+                    new InstallException("安装超时：连续 " + (READY_TIMEOUT_MS / 1000) + " 秒未收到任何进度更新"),
+                    "安装长时间没有响应（等待超过 " + (READY_TIMEOUT_MS / 1000) + " 秒）");
         }
+    };
+    
+    
+    /** kmod 目录的读写放在这个线程里做，别卡 UI */
+    private ExecutorService kmodExecutor = Executors.newSingleThreadExecutor();
+    /** pak 扫描 / 索引解析 / 冲突检测专用（单线程，避免重复解析同一个包） */
+    private KmodStore kmodStore;
+
+    // ==================== 端内更新（P0-3） ====================
+
+    /** 系统安装器回来的广播（PackageInstaller 的 PendingIntent 发到我们自己） */
+    private static final String ACTION_INSTALL_RESULT = ".INSTALL_RESULT";
+    private BroadcastReceiver installReceiver;
+    /** 正在下载 / 注入 / 安装：同一时间只跑一条，避免两次下载把同一个文件写坏 */
+    private volatile boolean updateRunning = false;
+
+    /** 最近一次 RARDS 自更新检查的结果（点「更新 RARDS」直接用，不再查一遍发布源） */
+    private volatile RardsSelfUpdate.Info radsInfo;
+    /**
+     * 这次安装是「游戏更新」还是「RARDS 自更新」：安装结果广播是同一个，
+     * 靠它决定回 {@code updateOnInstalled} 还是 {@code radsOnInstalled}。
+     */
+    private volatile String installCallback = "updateOnInstalled";
+
+    // ==================== 包名 / 路径解析 ====================
+    
+    /**
+     * 实时获取当前 APK 的包名，不再硬编码。
+     * 依次尝试：ApplicationInfo.packageName（等于 Manifest 里的 package）
+     *        → getPackageName()
+     *        → getApplicationContext().getPackageName()
+     * 结果缓存，避免反复反射。
+     */
+    private String resolvePackageName() {
+        if (currentPackageName != null && currentPackageName.length() > 0) {
+            return currentPackageName;
+        }
+        
+        String packageName = null;
+        
+        try {
+            android.content.pm.ApplicationInfo info = getApplicationInfo();
+            if (info != null && info.packageName != null && info.packageName.length() > 0) {
+                packageName = info.packageName;
+            }
+        } catch (Exception e) {
+            Log.w("ModManager", "读取 ApplicationInfo 包名失败", e);
+        }
+        
+        if (packageName == null || packageName.length() == 0) {
+            try {
+                packageName = getPackageName();
+            } catch (Exception e) {
+                Log.w("ModManager", "读取 getPackageName 失败", e);
+            }
+        }
+        
+        if (packageName == null || packageName.length() == 0) {
+            try {
+                packageName = getApplicationContext().getPackageName();
+            } catch (Exception e) {
+                Log.e("ModManager", "无法获取包名", e);
+            }
+        }
+        
+        if (packageName == null) {
+            packageName = "";
+        }
+        
+        currentPackageName = packageName;
+        Log.d("ModManager", "当前包名: " + currentPackageName);
+        return currentPackageName;
     }
     
-    private void saveModCache() {
-        try {
-            JSONObject obj = new JSONObject();
-            JSONArray arr = new JSONArray();
-            for (Map.Entry<String, ModCache> entry : scanResultCache.entrySet()) {
-                ModCache cache = entry.getValue();
-                JSONObject item = new JSONObject();
-                item.put("md5", cache.md5);
-                item.put("isCheat", cache.isCheat);
-                item.put("lastScan", cache.lastScan);
-                arr.put(item);
-            }
-            obj.put("caches", arr);
-            
-            String json = obj.toString();
-            String encrypted = SimpleCrypto.encrypt(json);
-            
-            FileOutputStream fos = openFileOutput(CACHE_FILE_NAME, MODE_PRIVATE);
-            fos.write(encrypted.getBytes("UTF-8"));
-            fos.close();
-            
-            Log.d("ModManager", "保存缓存成功: " + scanResultCache.size() + " 条");
-        } catch (Exception e) {
-            Log.e("ModManager", "保存缓存失败", e);
-        }
-    }
+    /** 模组文件夹绝对路径，包名解析失败时返回空串 */
+    /** 模组文件夹 File 对象，路径不可用时返回 null（调用方必须判空） */
+    // ==================== 缓存相关 ====================
     
-    private String calculateFileMd5(File file) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            FileInputStream fis = new FileInputStream(file);
-            byte[] buffer = new byte[8192];
-            int length;
-            while ((length = fis.read(buffer)) != -1) {
-                md.update(buffer, 0, length);
-            }
-            fis.close();
-            byte[] digest = md.digest();
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            return null;
-        }
-    }
     
     // ==================== 优先级相关 ====================
     
@@ -248,38 +207,12 @@ public class ModManagerActivity extends Activity {
      * _P.pak → 100
      * 无后缀 → 0
      */
-    private int parsePriorityFromName(String fileName) {
-        String cleanName = fileName.replace(".disabled", "");
-        
-        // 匹配 _数字_P.pak 格式
-        Pattern pattern = Pattern.compile("_(\\d+)_P\\.pak$");
-        Matcher matcher = pattern.matcher(cleanName);
-        if (matcher.find()) {
-            int n = Integer.parseInt(matcher.group(1));
-            return 100 * n + 100;
-        }
-        
-        // 匹配 _P.pak 格式
-        if (cleanName.endsWith("_P.pak")) {
-            return 100;
-        }
-        
-        return 0;
-    }
-    
     /**
      * 提取基础名（去掉优先级后缀）
      * mod_2_P.pak → mod.pak
      * mod_P.pak → mod.pak
      * mod.pak → mod.pak
      */
-    private String extractBaseName(String fileName) {
-        String clean = fileName.replace(".disabled", "");
-        String base = clean.replaceAll("_\\d+_P\\.pak$", ".pak");
-        base = base.replace("_P.pak", ".pak");
-        return base;
-    }
-    
     /**
      * 根据优先级生成文件名
      * priority = 100 → _P.pak
@@ -287,52 +220,167 @@ public class ModManagerActivity extends Activity {
      * priority = 300 → _2_P.pak
      * priority = 0 → .pak
      */
-    private String generatePriorityFileName(String baseName, int priority, boolean enabled) {
-        String nameWithoutExt = baseName.replace(".pak", "");
-        
-        String newName;
-        if (priority == 100) {
-            newName = nameWithoutExt + "_P.pak";
-        } else if (priority > 100) {
-            int n = (priority - 100) / 100;
-            newName = nameWithoutExt + "_" + n + "_P.pak";
-        } else {
-            newName = nameWithoutExt + ".pak";
+    // ==================== 游戏会话（P0-1 拆进程） ====================
+
+    /**
+     * 这一局游戏是否还没结束。
+     *
+     * <p>启动器跑在 {@code :launcher} 进程，游戏（BootstrapActivity + SplashActivity /
+     * GameActivity）留在主进程，所以「游戏还在不在」= 主进程还在不在。
+     * kmod 的加载已经搬到 {@link BootstrapActivity}（必须在游戏进程里、引擎之前），
+     * 这里只负责看门：游戏进程没了就把启动器切回前台（正常情况系统已经切回来了）。
+     */
+    private boolean gameSessionActive = false;
+    /** 这一局开始的时间，只用于日志与启动宽限 */
+    private long gameSessionStartedAt = 0L;
+    /** 有没有真的看见过游戏进程：主进程冷启动要几百毫秒，没看见过就不能当成「已经结束」 */
+    private boolean gameProcessSeen = false;
+    private static final long GAME_WATCHDOG_INTERVAL_MS = 500L;
+    /** 点了「进入游戏」以后，等主进程出现的宽限时间 */
+    private static final long GAME_START_GRACE_MS = 6000L;
+    private final Handler gameWatchdog = new Handler(Looper.getMainLooper());
+    private final Runnable gameWatchdogTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!gameSessionActive) {
+                return;
+            }
+            if (isGameProcessAlive()) {
+                gameProcessSeen = true;
+                gameWatchdog.postDelayed(this, GAME_WATCHDOG_INTERVAL_MS);
+                return;
+            }
+            long elapsed = System.currentTimeMillis() - gameSessionStartedAt;
+            if (!gameProcessSeen && elapsed < GAME_START_GRACE_MS) {
+                // 主进程还没起来（冷启动 / dex 很大），再等等
+                gameWatchdog.postDelayed(this, GAME_WATCHDOG_INTERVAL_MS);
+                return;
+            }
+            gameSessionActive = false;
+            long seconds = Math.max(0L, elapsed / 1000L);
+            Log.i("ModManager", "游戏进程已结束（这一局 " + seconds + " 秒）");
+            debugLogInternal("游戏进程已结束（这一局 " + seconds + " 秒）");
+            bringLauncherToFront();
         }
-        
-        return enabled ? newName : newName + ".disabled";
+    };
+
+    /** 游戏进程（主进程）还在不在 */
+    private boolean isGameProcessAlive() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am == null) {
+            return false;
+        }
+        List<ActivityManager.RunningAppProcessInfo> processes = am.getRunningAppProcesses();
+        if (processes == null) {
+            return false;
+        }
+        String self = getPackageName();
+        for (ActivityManager.RunningAppProcessInfo info : processes) {
+            if (info != null && self.equals(info.processName)) {
+                return true;
+            }
+        }
+        return false;
     }
-    
+
+    /**
+     * 把启动器拉回前台。
+     *
+     * <p>正常情况下走不到这里：游戏那个 task 结束以后，系统自己就把启动器所在的 task
+     * 切回前台了。这一步是兜底（比如崩溃对话框把前台抢走）；Android 10+ 的后台启动
+     * 限制可能把它拒掉，所以失败只记日志 —— 用户点一下图标回来，同样能看到崩溃卡。
+     */
+    private void bringLauncherToFront() {
+        try {
+            Intent intent = new Intent(this, ModManagerActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+        } catch (Throwable t) {
+            Log.w("ModManager", "把自己拉回前台失败（不影响用户点图标回来）", t);
+        }
+    }
+
+    private void startGameWatchdog() {
+        gameWatchdog.removeCallbacks(gameWatchdogTick);
+        gameWatchdog.postDelayed(gameWatchdogTick, GAME_WATCHDOG_INTERVAL_MS);
+    }    private void stopGameWatchdog() {
+        gameWatchdog.removeCallbacks(gameWatchdogTick);
+    }
+
     // ==================== 生命周期 ====================
+
+    /**
+     * 把未捕获异常写进 kmod/logs/app-crash.log，再交回系统默认处理。
+     *
+     * 目的：RARDS 自己闪退时至少留下栈。以前只能靠 logcat，一清缓冲就什么都没了
+     * （R-5 安全模式闪退就卡在「没有证据」）。文件是追加写，下一次启动可以直接导日志看到。
+     */
+    private void installCrashRecorder() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable error) {
+                try {
+                    File log = new File(kmodStore.logsDir(), "app-crash.log");
+                    File parent = log.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("=== RARDS crash ")
+                      .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()))
+                      .append(" ===\n");
+                    sb.append("thread  : ").append(thread == null ? "?" : thread.getName()).append('\n');
+                    sb.append("package : ").append(resolvePackageName()).append('\n');
+                    sb.append("device  : ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
+                    sb.append("android : ").append(Build.VERSION.RELEASE)
+                      .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+                    sb.append("kmod    : ").append(KmodStore.KMOD_VERSION).append('\n');
+                    StringWriter trace = new StringWriter();
+                    error.printStackTrace(new PrintWriter(trace));
+                    sb.append(trace).append('\n');
+                    FileOutputStream out = new FileOutputStream(log, true);
+                    try {
+                        out.write(sb.toString().getBytes("UTF-8"));
+                    } finally {
+                        out.close();
+                    }
+                    Log.e("ModManager", "已记录崩溃到 " + log.getAbsolutePath(), error);
+                } catch (Throwable ignored) {
+                    // 记录本身失败时不要再抛，交给系统原样处理
+                }
+                if (previous != null) previous.uncaughtException(thread, error);
+            }
+        });
+    }
+
     
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         
+        // kmod 现在由 BootstrapActivity 在游戏进程里加载（启动器在 :launcher 进程，
+        // 在这里加载对游戏进程没有任何作用）。见 P0-1 拆进程。
+        
+        // kmod 的数据目录（mods / data / logs / boot）
+        kmodStore = new KmodStore(this);
+        // 自己闪退时留一份栈：下次 adb pull kmod/logs/app-crash.log（R-5）
+        installCrashRecorder();
+        
+        // 先把包名解析出来，后面所有路径都依赖它
+        resolvePackageName();
+        
         sharedPreferences = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
         
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK));
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        // 以前锁竖屏；0.6 起界面能两栏（P2-2），交给用户自己的旋转设置（平板 / 横屏都行）
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER);
         
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN);
-        
-        currentVolume = sharedPreferences.getFloat(PREF_VIDEO_VOLUME, 0.2f);
-        currentVideoPath = sharedPreferences.getString(PREF_VIDEO_PATH, "file:///android_asset/video.mp4");
-        currentAudioPath = sharedPreferences.getString(PREF_AUDIO_PATH, null);
-        currentThemePreset = sharedPreferences.getString(PREF_THEME_PRESET, "mint");
-        
-        loadModCache();
-        
+        applyEdgeToEdge();
+
         container = new FrameLayout(this);
         container.setLayoutParams(new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -353,14 +401,21 @@ public class ModManagerActivity extends Activity {
         
         container.addView(mainWebView);
         setContentView(container);
-        
-        initMediaPlayer();
-        
-        if (currentAudioPath != null) {
-            playBackgroundMusic(currentAudioPath);
-        }
-        
+
         handleReceivedIntent(getIntent());
+
+        // 端内更新：系统安装器会往我们自己发结果广播；上次留下的临时包顺手清掉
+        registerInstallReceiver();
+        kmodExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    RardsUpdater.cleanup(ModManagerActivity.this);
+                } catch (Throwable t) {
+                    Log.w("ModManager", "清理更新临时文件失败", t);
+                }
+            }
+        });
     }
     
     private WebView createWebView() {
@@ -377,6 +432,15 @@ public class ModManagerActivity extends Activity {
         settings.setLoadWithOverviewMode(true);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
+        // 前端出错时能在 logcat 里看到，不然只能盲猜
+        webView.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                Log.i("ModManager", "console[" + message.messageLevel() + "] " + message.message()
+                        + " @ " + message.sourceId() + ":" + message.lineNumber());
+                return true;
+            }
+        });
         return webView;
     }
     
@@ -415,72 +479,26 @@ public class ModManagerActivity extends Activity {
                 }
                 
                 refreshModList();
+                // 安装 / 选择文件期间被挂起的外部 intent，这里补处理
+                handlePendingIntent();
             }
         });
     }
 
-    private String getFileSize(File file) {
-        if (file == null || !file.exists()) return "0MB";
-        long mb = file.length() / (1024 * 1024);
-        return mb + "MB";
-    }
-    
-    private void refreshModList() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    File modDir = new File(GAME_PAK_PATH);
-                    modList.clear();
+    // ==================== 模组列表扫描 ====================
 
-                    if (modDir.exists()) {
-                        File[] files = modDir.listFiles();
-                        if (files != null) {
-                            for (File file : files) {
-                                String fileName = file.getName();
-                                if (fileName.endsWith(".pak") || fileName.endsWith(".pak.disabled")) {
-                                    String displayName = extractBaseName(fileName);
-                                    String size = getFileSize(file);
-                                    boolean enabled = !fileName.endsWith(".disabled");
-                                    int priority = parsePriorityFromName(fileName);
-                                    modList.add(new ModInfo(displayName, size, enabled, priority));
-                                }
-                            }
-                        }
-                    }
-
-                    Collections.sort(modList, new Comparator<ModInfo>() {
-                        @Override
-                        public int compare(ModInfo a, ModInfo b) {
-                            return Integer.compare(b.priority, a.priority);
-                        }
-                    });
-
-                    sendModListToJs();
-                } catch (Exception e) {
-                    Log.e("ModManager", "刷新模组列表失败", e);
-                }
-            }
-        });
-    }
-
-    private void sendModListToJs() {
-        try {
-            JSONArray jsonArray = new JSONArray();
-            for (ModInfo mod : modList) {
-                JSONObject obj = new JSONObject();
-                obj.put("name", mod.name);
-                obj.put("size", mod.size);
-                obj.put("enabled", mod.enabled);
-                obj.put("priority", mod.priority);
-                jsonArray.put(obj);
-            }
-            runJavascript(mainWebView, "showModList(" + jsonArray.toString() + ")");
-        } catch (Exception e) {
-            Log.e("ModManager", "发送模组列表失败", e);
-        }
-    }
-
+    /** 一次扫描的中间结果：后台线程算完再整体交给 UI，避免 UI 线程做 IO */
+    /**
+     * 旧的「扫游戏 Paks 目录」入口。
+     *
+     * pak 现在统一放在 kmod/paks 里、由 kmod 自己挂载（0.4.1 起支持 pak-order.txt），
+     * 所以这里不再扫文件系统，只让新界面的模组列表重读一次。
+     * 下面 scanPakMods / sendModListToJs 保留着，导出整合包那条老路还在用。
+     */
+    /**
+     * 已启用的 pak 之间如果有资源路径重叠，就是「装了两个改同一个东西」。
+     * 只在启用集合里两两比较，用小的那一边做交集。
+     */
     private void runJavascript(WebView webView, String jsCode) {
         if (webView == null) {
             return;
@@ -494,6 +512,7 @@ public class ModManagerActivity extends Activity {
     }
     
     private void sendToLoadingWebView(final String jsCode) {
+        notifyProgress();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -502,6 +521,14 @@ public class ModManagerActivity extends Activity {
                 }
             }
         });
+    }
+    
+    /** 安装失败：回主界面并弹错误弹窗（应用日志 + Java 异常堆栈混合展示） */
+    private void failInstall(final String installLog, final Throwable error, final String subtitle) {
+        disarmWatchdog();
+        isProcessing = false;
+        hideLoadingScreen();
+        showInstallErrorDialog(installLog, error, subtitle);
     }
 
     private String toJsString(String value) {
@@ -534,11 +561,12 @@ public class ModManagerActivity extends Activity {
             }
         }
     }
-
     private String buildDebugLogExportContent() {
         StringBuilder builder = new StringBuilder();
         builder.append("RARDS 导出日志\n");
         builder.append("导出时间: ").append(formatDateTime("yyyy-MM-dd HH:mm:ss")).append("\n\n");
+        builder.append(buildDeviceInfo()).append('\n');
+        builder.append(buildModStats()).append('\n');
 
         synchronized (debugLogLock) {
             if (debugLogHistory.isEmpty()) {
@@ -550,9 +578,59 @@ public class ModManagerActivity extends Activity {
             }
         }
 
+        // RARDS 自己闪退留下的栈：不附上的话，用户只能截屏，反馈里永远缺这一段
+        if (kmodStore != null) {
+            String appCrash = kmodStore.appCrashText();
+            if (!appCrash.isEmpty()) {
+                builder.append("\n---- RARDS 自身崩溃记录 ----\n");
+                builder.append(appCrash).append('\n');
+            }
+        }
+
         return builder.toString();
     }
-
+    
+    /** 设备与运行环境信息，方便收日志的人快速定位 */
+    private String buildDeviceInfo() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("---- 设备信息 ----\n");
+        sb.append("包名      : ").append(resolvePackageName()).append('\n');
+        sb.append("机型      : ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
+        sb.append("设备代号  : ").append(Build.DEVICE).append(" / ").append(Build.PRODUCT).append('\n');
+        sb.append("Android   : ").append(Build.VERSION.RELEASE)
+          .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("ABI       : ").append(Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
+                ? Build.SUPPORTED_ABIS[0] : "unknown").append('\n');
+        sb.append("CPU 核心  : ").append(Runtime.getRuntime().availableProcessors()).append('\n');
+        sb.append("屏幕      : ").append(getScreenDescription()).append('\n');
+        sb.append("模组目录  : ").append(kmodStore == null ? "?"
+                : kmodStore.modsDir().getAbsolutePath()).append('\n');
+        
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(resolvePackageName(), 0);
+            sb.append("版本名    : ").append(info.versionName).append('\n');
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                sb.append("版本号    : ").append(info.getLongVersionCode()).append('\n');
+            } else {
+                sb.append("版本号    : ").append(info.versionCode).append('\n');
+            }
+        } catch (Exception e) {
+            sb.append("版本信息  : 读取失败 (").append(e.getMessage()).append(")\n");
+        }
+        
+        return sb.toString();
+    }
+    
+    private String getScreenDescription() {
+        try {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            return dm.widthPixels + "x" + dm.heightPixels + " @" + dm.densityDpi + "dpi";
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+    
+    /** 当前模组数量统计 */
     private String buildDebugLogFileName() {
         return "RARDS_log_" + formatDateTime("yyyyMMdd_HHmmss") + ".txt";
     }
@@ -612,37 +690,158 @@ public class ModManagerActivity extends Activity {
         }).start();
     }
 
-    private void showCheatBlockedMessage(String fileName, String message) {
-        sendToMainWebView("showCheatBlocked(" + toJsString(fileName) + ", " + toJsString(message) + ")");
+    /** 作弊检测警告弹窗（仅警告，不阻止、不自动删除） */
+    /** 安装前的警告文案 */
+    /** 安装完成后的警告文案 */
+    /**
+     * 判断这批文件里是否有「改了蓝图」的模组。
+     * 用独立的扫描通道，与作弊检测缓存互不干扰。
+     */
+    /** 这批文件里是否有可疑模组（任意一个命中即算） */
+    /** 是否为可疑模组（含改动蓝图）——两个集合的并集由调用方分别判断 */
+    /** 收集全部可疑文件（用于同时判断作弊与蓝图） */
+    /** 启动安装看门狗，任意进度回调都会把计时重置 */
+    private void armWatchdog() {
+        lastProgressTime.set(System.currentTimeMillis());
+        if (watchdogArmed) {
+            timeoutHandler.removeCallbacks(readyTimeoutRunnable);
+        }
+        watchdogArmed = true;
+        timeoutHandler.postDelayed(readyTimeoutRunnable, READY_TIMEOUT_MS);
+    }
+    
+    /** 安装正常结束后取消看门狗 */
+    private void disarmWatchdog() {
+        watchdogArmed = false;
+        timeoutHandler.removeCallbacks(readyTimeoutRunnable);
+    }
+    
+    /** 有任何进度迹象就重置看门狗 */
+    private void notifyProgress() {
+        lastProgressTime.set(System.currentTimeMillis());
+    }
+    
+    /** 取最近的调试日志行，配合异常堆栈一起展示 */
+    private List<String> buildRecentErrorLog(int limit) {
+        List<String> recent = new ArrayList<>();
+        synchronized (debugLogLock) {
+            int from = Math.max(0, debugLogHistory.size() - limit);
+            for (int i = from; i < debugLogHistory.size(); i++) {
+                recent.add(debugLogHistory.get(i));
+            }
+        }
+        return recent;
+    }
+    
+    /**
+     * 在主界面弹出错误弹窗。
+     * 内容混合三部分：安装阶段日志（应用侧）+ Java 异常堆栈与原因链 + 最近应用日志。
+     */
+    private void showInstallErrorDialog(final String installLog, final Throwable error, final String subtitle) {
+        final String sub = subtitle == null ? "" : subtitle;
+        Log.e("ModManager", "安装错误: " + sub);
+        if (error != null) {
+            Log.e("ModManager", "异常: " + error.getClass().getName(), error);
+        }
+        
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("subtitle", sub);
+            
+            // ① 安装阶段日志
+            JSONArray installArr = new JSONArray();
+            if (installLog != null) {
+                for (String line : installLog.replace("\r\n", "\n").split("\n", -1)) {
+                    if (line.trim().length() > 0) {
+                        installArr.put(line);
+                    }
+                }
+            }
+            payload.put("installLog", installArr);
+            
+            // ② Java 异常：类型 + 消息 + 完整堆栈（含原因链）
+            if (error != null) {
+                JSONObject errObj = new JSONObject();
+                errObj.put("type", error.getClass().getName());
+                String msg = error.getMessage();
+                errObj.put("message", msg == null ? "" : msg);
+                
+                JSONArray stackArr = new JSONArray();
+                for (String line : getTrimmedStackTrace(error, MAX_DIALOG_STACK_LINES).split("\n", -1)) {
+                    stackArr.put(line);
+                }
+                errObj.put("stack", stackArr);
+                payload.put("exception", errObj);
+            }
+            
+            // ③ 最近的应用日志
+            JSONArray recentArr = new JSONArray();
+            for (String line : buildRecentErrorLog(MAX_ERROR_LOG_LINES)) {
+                recentArr.put(line);
+            }
+            payload.put("recentLog", recentArr);
+            
+            sendToMainWebView("showInstallError(" + payload.toString() + ", " + toJsString(sub) + ")");
+            
+        } catch (Exception e) {
+            Log.e("ModManager", "构建错误弹窗内容失败", e);
+            sendToMainWebView("showInstallError([], " + toJsString(sub) + ")");
+        }
     }
     
     private void handlePendingIntent() {
         if (pendingIntent != null && webViewLoaded && !isProcessing) {
-            handleReceivedIntent(pendingIntent);
+            Intent intent = pendingIntent;
             pendingIntent = null;
+            handleReceivedIntent(intent);
         }
     }
     
+    /**
+     * 外部应用「打开方式」/「分享」发进来的文件。
+     *
+     * `.kmod` / `.zip` / `.pak` / `.xip` 都走 {@code kmodInstallFromUri}：进 mods/、paks/，
+     * 或者解一个整合包。**不按后缀直接拒绝**——文件管理器给的 content:// 常常只剩一串 id，
+     * 名字不可信，真正的类型交给 KmodStore 看内容判断（旧版能装 .pak / .xip，新版不能少）。
+     * 界面还没加载好时先挂起，onPageFinished 之后再装（R-4）。
+     */
     private void handleReceivedIntent(Intent intent) {
-        if (intent == null || isProcessing) return;
+        if (intent == null) return;
         
         String action = intent.getAction();
+        Uri uri = null;
         if (Intent.ACTION_VIEW.equals(action)) {
-            final Uri uri = intent.getData();
-            if (uri != null) {
-                final String fileName = getFileNameFromUri(uri);
-                if (fileName != null) {
-                    final String lowerName = fileName.toLowerCase();
-                    if (lowerName.endsWith(".pak") || lowerName.endsWith(".xip")) {
-                        if (!webViewLoaded) {
-                            pendingIntent = intent;
-                            return;
-                        }
-                        processFileInBackground(uri, fileName);
-                    }
-                }
-            }
+            uri = intent.getData();
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            try {
+                uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            } catch (Exception ignored) { }
+            if (uri == null) uri = intent.getData();
         }
+        if (uri == null) return;
+        
+        String fileName = getFileNameFromUri(uri);
+        if (fileName == null || fileName.isEmpty()) {
+            fileName = guessFileName(uri);
+        }
+        
+        if (!webViewLoaded || isProcessing) {
+            pendingIntent = intent;
+            return;
+        }
+        
+        final String displayName = fileName;
+        debugLogInternal("外部打开: " + displayName + "  (" + uri + ")");
+        kmodInstallFromUri(uri, displayName);
+    }
+    
+    /** content provider 没给 DISPLAY_NAME 时，从 Uri 最后一段猜一个名字 */
+    private String guessFileName(Uri uri) {
+        try {
+            String path = uri.getLastPathSegment();
+            if (path != null && !path.isEmpty()) return path;
+        } catch (Exception ignored) { }
+        return "imported.kmod";
     }
     
     private void showToast(final String message) {
@@ -658,139 +857,87 @@ public class ModManagerActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (!isProcessing) {
-            handleReceivedIntent(intent);
-        } else {
-            pendingIntent = intent;
-        }
+        // 安装中是异步的，handleReceivedIntent 自己会挂起
+        handleReceivedIntent(intent);
     }
     
-    // ==================== 多线程复制 ====================
-    
-    private void copyFileParallel(File source, File dest, int threadCount, final ProgressCallback callback) throws Exception {
-        long fileSize = source.length();
-        long chunkSize = fileSize / threadCount;
-        
-        dest.getParentFile().mkdirs();
-        
-        RandomAccessFile destFile = new RandomAccessFile(dest, "rw");
-        destFile.setLength(fileSize);
-        destFile.close();
-        
-        final CountDownLatch latch = new CountDownLatch(threadCount);
-        final List<Exception> errors = Collections.synchronizedList(new ArrayList<Exception>());
-        final CopyProgressState progressState = new CopyProgressState();
-        
-        for (int i = 0; i < threadCount; i++) {
-            final long start = i * chunkSize;
-            final long end = (i == threadCount - 1) ? fileSize : (i + 1) * chunkSize;
-            
-            copyExecutor.submit(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        copyChunk(source, dest, start, end, fileSize, callback, progressState);
-                    } catch (Exception e) {
-                        errors.add(e);
-                    } finally {
-                        latch.countDown();
-                    }
-                }
-            });
-        }
-        
-        latch.await();
-        
-        if (!errors.isEmpty()) {
-            throw errors.get(0);
-        }
+    // ==================== 堆栈 / 报告 ====================
 
-        if (callback != null) {
-            callback.onProgress(100);
-        }
-    }
-    
-    private void copyChunk(File source, File dest, long start, long end, long fileSize, ProgressCallback callback, CopyProgressState progressState) throws IOException {
-        RandomAccessFile srcFile = new RandomAccessFile(source, "r");
-        RandomAccessFile destFile = new RandomAccessFile(dest, "rw");
-        
-        srcFile.seek(start);
-        destFile.seek(start);
-        
-        byte[] buffer = new byte[64 * 1024];
-        long remaining = end - start;
-        
-        while (remaining > 0) {
-            int readSize = (int) Math.min(buffer.length, remaining);
-            int bytesRead = srcFile.read(buffer, 0, readSize);
-            if (bytesRead == -1) break;
-            destFile.write(buffer, 0, bytesRead);
-            remaining -= bytesRead;
-            reportCopyProgress(bytesRead, fileSize, callback, progressState);
-        }
-        
-        srcFile.close();
-        destFile.close();
+    /** 完整堆栈（含原因链），不截断——用于导出日志存档 */
+    private String getUntruncatedStackTrace(Throwable error) {
+        if (error == null) return "";
+        StringWriter writer = new StringWriter();
+        error.printStackTrace(new PrintWriter(writer));
+        return writer.toString();
     }
 
-    private void copyFileSync(File source, File dest, ProgressCallback callback) throws IOException {
-        FileInputStream inputStream = null;
-        FileOutputStream outputStream = null;
+    /** 弹窗用堆栈：截断到设定行数，末尾注明省略了多少行 */
+    private String getTrimmedStackTrace(Throwable error, int maxLines) {
+        String full = getUntruncatedStackTrace(error);
+        if (full.length() == 0) return "";
+        
+        String[] lines = full.split("\\n");
+        if (lines.length <= maxLines) {
+            return full;
+        }
+        
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < maxLines; i++) {
+            if (i > 0) builder.append('\n');
+            builder.append(lines[i]);
+        }
+        builder.append("\n... 省略 ").append(lines.length - maxLines).append(" 行（完整内容见导出日志）");
+        return builder.toString();
+    }
+    
+    // ==================== 导出日志里的模组状态 ====================
+
+    /** 导出日志用：模组 / pak 的数量、占用、冲突（读的是 kmod 那一套，不再扫游戏 Paks） */
+    private String buildModStats() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("---- 模组状态 ----\n");
         try {
-            inputStream = new FileInputStream(source);
-            outputStream = new FileOutputStream(dest);
-            byte[] buffer = new byte[64 * 1024];
-            int length;
-            long fileSize = Math.max(1L, source.length());
-            CopyProgressState progressState = new CopyProgressState();
-            while ((length = inputStream.read(buffer)) > 0) {
-                outputStream.write(buffer, 0, length);
-                reportCopyProgress(length, fileSize, callback, progressState);
-            }
-            if (callback != null) {
-                callback.onProgress(100);
-            }
-        } finally {
-            if (inputStream != null) inputStream.close();
-            if (outputStream != null) outputStream.close();
+            JSONObject list = new JSONObject(kmodStore.scanJson());
+            JSONArray paks = list.optJSONArray("paks");
+            JSONArray conflicts = list.optJSONArray("conflicts");
+            sb.append("模组      : ").append(list.optInt("count")).append(" 个（亮着 ")
+              .append(list.optInt("enabledCount")).append(" 个）\n");
+            sb.append("pak       : ").append(paks == null ? 0 : paks.length()).append(" 个\n");
+            sb.append("占用空间  : ").append(fmtBytes(list.optLong("totalSize"))).append('\n');
+            sb.append("资源冲突  : ").append(conflicts == null ? 0 : conflicts.length()).append(" 条\n");
+        } catch (Throwable t) {
+            sb.append("读取失败  : ").append(t).append('\n');
         }
+        return sb.toString();
     }
 
-    private void reportCopyProgress(long delta, long fileSize, ProgressCallback callback, CopyProgressState progressState) {
-        if (callback == null || progressState == null || delta <= 0 || fileSize <= 0) {
-            return;
-        }
-
-        long copied = progressState.copiedBytes.addAndGet(delta);
-        final int percent = (int) Math.min(100, (copied * 100) / fileSize);
-        final long now = System.currentTimeMillis();
-
-        synchronized (progressState) {
-            if (percent <= progressState.lastPercent) {
-                return;
-            }
-
-            if (percent < 100
-                    && percent - progressState.lastPercent < 2
-                    && now - progressState.lastUpdateTime < COPY_PROGRESS_UPDATE_INTERVAL_MS) {
-                return;
-            }
-
-            progressState.lastPercent = percent;
-            progressState.lastUpdateTime = now;
-        }
-
-        callback.onProgress(percent);
-    }
-    
-    interface ProgressCallback {
-        void onProgress(int percent);
+    /** 从 JS 线程调用时补一层日志记录 */
+    private void debugLogInternal(String message) {
+        Log.d("ModManager", message);
+        recordDebugLog(message);
     }
 
-    private static class CopyProgressState {
-        final AtomicLong copiedBytes = new AtomicLong(0);
-        int lastPercent = -1;
-        long lastUpdateTime = 0L;
+    private void sendToMainWebView(final String jsCode) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (mainWebView != null) {
+                    runJavascript(mainWebView, jsCode);
+                }
+            }
+        });
+    }
+
+    /**
+     * 装载页收起来以后刷新列表。
+     *
+     * <p>0.6 起只有 kmod 一套模组（游戏自带的 Paks 目录不再扫），
+     * 所以这里就是让前端重新拉一遍。
+     */
+    private void refreshModList() {
+        if (mainWebView != null) {
+            runJavascript(mainWebView, "window.__radsRefresh && window.__radsRefresh()");
+        }
     }
 
     private static class InstallException extends Exception {
@@ -802,618 +949,8 @@ public class ModManagerActivity extends Activity {
             super(message, cause);
         }
     }
-    
-    // ==================== 模组检测（带缓存） ====================
-    
-    private boolean isSuspiciousPak(File file) {
-        if (file == null || !file.exists()) return false;
-        
-        String md5 = calculateFileMd5(file);
-        if (md5 != null && scanResultCache.containsKey(md5)) {
-            ModCache cache = scanResultCache.get(md5);
-            Log.d("ModManager", "缓存命中: " + file.getName() + " -> isCheat=" + cache.isCheat);
-            return cache.isCheat;
-        }
-        
-        Log.d("ModManager", "缓存未命中，扫描文件: " + file.getName());
-        boolean result = scanFileForCheat(file);
-        
-        if (md5 != null) {
-            ModCache cache = new ModCache();
-            cache.md5 = md5;
-            cache.isCheat = result;
-            cache.lastScan = System.currentTimeMillis();
-            scanResultCache.put(md5, cache);
-            saveModCache();
-        }
-        
-        return result;
-    }
-    
-    private boolean scanFileForCheat(File file) {
-        String cacheKey = file.getName() + "_" + file.lastModified();
-        if (scanCache.containsKey(cacheKey)) {
-            return scanCache.get(cacheKey);
-        }
-        
-        try {
-            long fileSize = file.length();
-            boolean result;
-            
-            if (fileSize > 200 * 1024 * 1024) {
-                boolean foundInHead = scanFileRegion(file, 0, 50 * 1024 * 1024);
-                if (foundInHead) {
-                    result = true;
-                } else {
-                    result = scanFileRegion(file, fileSize - 50 * 1024 * 1024, 50 * 1024 * 1024);
-                }
-            } else {
-                result = scanFileRegion(file, 0, fileSize);
-            }
-            
-            scanCache.put(cacheKey, result);
-            return result;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-    
-    private boolean scanFileRegion(File file, long offset, long length) {
-        if (file == null || !file.exists() || length <= 0) {
-            return false;
-        }
 
-        long safeOffset = Math.max(0, offset);
-        long fileSize = file.length();
-        if (safeOffset >= fileSize) {
-            return false;
-        }
-
-        long safeLength = Math.min(length, fileSize - safeOffset);
-        int threadCount = getScanThreadCount(safeLength);
-        if (threadCount <= 1) {
-            return scanFileChunk(file, safeOffset, safeLength, null);
-        }
-
-        return scanFileRegionParallel(file, safeOffset, safeLength, threadCount);
-    }
-
-    private int getScanThreadCount(long length) {
-        if (length < MIN_PARALLEL_SCAN_SIZE || MAX_SCAN_THREADS <= 1) {
-            return 1;
-        }
-
-        return (int) Math.max(1, Math.min(MAX_SCAN_THREADS, length / MIN_PARALLEL_SCAN_SIZE));
-    }
-
-    private boolean scanFileRegionParallel(final File file, final long offset, final long length, int threadCount) {
-        final CountDownLatch latch = new CountDownLatch(threadCount);
-        final AtomicBoolean found = new AtomicBoolean(false);
-        final List<Exception> errors = Collections.synchronizedList(new ArrayList<Exception>());
-        final long chunkSize = length / threadCount;
-
-        for (int i = 0; i < threadCount; i++) {
-            final long chunkStart = offset + i * chunkSize;
-            final long chunkEnd = (i == threadCount - 1) ? (offset + length) : (offset + (i + 1) * chunkSize);
-            final long scanStart = Math.max(offset, chunkStart - SCAN_OVERLAP_SIZE);
-            final long scanEnd = Math.min(offset + length, chunkEnd + SCAN_OVERLAP_SIZE);
-
-            copyExecutor.submit(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        if (!found.get() && scanFileChunk(file, scanStart, scanEnd - scanStart, found)) {
-                            found.set(true);
-                        }
-                    } catch (Exception e) {
-                        errors.add(e);
-                    } finally {
-                        latch.countDown();
-                    }
-                }
-            });
-        }
-
-        try {
-            latch.await();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-
-        if (!errors.isEmpty()) {
-            return false;
-        }
-
-        return found.get();
-    }
-
-    private boolean scanFileChunk(File file, long offset, long length, AtomicBoolean stopFlag) {
-        RandomAccessFile raf = null;
-        try {
-            byte[] buffer = new byte[SCAN_BUFFER_SIZE];
-            long bytesToRead = length;
-            StringBuilder current = new StringBuilder(MAX_BANNED_PATH_LENGTH);
-
-            raf = new RandomAccessFile(file, "r");
-            raf.seek(offset);
-
-            while (bytesToRead > 0) {
-                if (stopFlag != null && stopFlag.get()) {
-                    return false;
-                }
-
-                int readSize = (int) Math.min(buffer.length, bytesToRead);
-                int bytesRead = raf.read(buffer, 0, readSize);
-                if (bytesRead == -1) break;
-
-                for (int i = 0; i < bytesRead; i++) {
-                    int unsignedB = buffer[i] & 0xFF;
-                    if (unsignedB >= 32 && unsignedB <= 126) {
-                        current.append((char) unsignedB);
-                        if (current.length() > MAX_BANNED_PATH_LENGTH) {
-                            current.delete(0, current.length() - MAX_BANNED_PATH_LENGTH);
-                        }
-                        if (containsBannedPath(current)) {
-                            if (stopFlag != null) {
-                                stopFlag.set(true);
-                            }
-                            return true;
-                        }
-                    } else {
-                        current.setLength(0);
-                    }
-                }
-                bytesToRead -= bytesRead;
-            }
-
-            return false;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            try {
-                if (raf != null) raf.close();
-            } catch (Exception e) { }
-        }
-    }
-
-    private boolean containsBannedPath(StringBuilder current) {
-        for (String path : BANNED_PATHS) {
-            if (current.length() >= path.length() && current.indexOf(path) >= 0) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void appendInstallLog(StringBuilder installLog, String message) {
-        if (installLog == null || message == null || message.length() == 0) {
-            return;
-        }
-
-        if (installLog.length() > 0) {
-            installLog.append('\n');
-        }
-        installLog.append(message);
-        Log.d("ModInstall", message);
-    }
-
-    private String buildInstallErrorLog(StringBuilder installLog, Throwable error) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("安装失败");
-
-        String errorMessage = error != null ? error.getMessage() : null;
-        if (errorMessage != null && errorMessage.trim().length() > 0) {
-            builder.append("：").append(errorMessage.trim());
-        }
-
-        if (installLog != null && installLog.length() > 0) {
-            builder.append("\n\n安装日志：\n").append(installLog);
-        }
-
-        if (error != null) {
-            builder.append("\n\n异常堆栈：\n").append(getTrimmedStackTrace(error));
-        }
-
-        return builder.toString();
-    }
-
-    private String getTrimmedStackTrace(Throwable error) {
-        String stackTrace = Log.getStackTraceString(error);
-        if (stackTrace == null || stackTrace.trim().length() == 0) {
-            return error.getClass().getName();
-        }
-
-        String[] lines = stackTrace.trim().split("\\n");
-        if (lines.length <= MAX_INSTALL_STACK_LINES) {
-            return stackTrace.trim();
-        }
-
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < MAX_INSTALL_STACK_LINES; i++) {
-            if (i > 0) {
-                builder.append('\n');
-            }
-            builder.append(lines[i]);
-        }
-        builder.append("\n...(省略 ").append(lines.length - MAX_INSTALL_STACK_LINES).append(" 行)");
-        return builder.toString();
-    }
-    
-    // ==================== 文件处理 ====================
-    
-    private void processFileInBackground(final Uri uri, final String originalFileName) {
-        if (isProcessing) {
-            showToast("正在处理其他文件，请稍后");
-            return;
-        }
-        
-        isProcessing = true;
-        showLoadingScreen();
-        
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean success = false;
-                StringBuilder installLog = new StringBuilder();
-                
-                try {
-                    appendInstallLog(installLog, "开始处理文件: " + originalFileName);
-                    appendInstallLog(installLog, "文件来源: " + uri);
-                    sendToLoadingWebView("onStart('处理中')");
-                    
-                    String fileName = originalFileName;
-                    File tempFile = null;
-                    
-                    appendInstallLog(installLog, "阶段 1/4：读取文件");
-                    sendToLoadingWebView("onProgress(10, '读取文件')");
-                    
-                    String uriString = uri.toString();
-                    if ("content".equals(uri.getScheme()) || uriString.contains("fileprovider")) {
-                        String cleanFileName = getCleanFileName(uri);
-                        if (cleanFileName != null && !cleanFileName.equals(fileName)) {
-                            appendInstallLog(installLog, "识别到真实文件名: " + cleanFileName);
-                            fileName = cleanFileName;
-                        }
-                        
-                        InputStream inputStream = getContentResolver().openInputStream(uri);
-                        if (inputStream == null) {
-                            throw new InstallException("无法读取所选文件流");
-                        }
-
-                        tempFile = new File(getCacheDir(), fileName);
-                        File tempDest = new File(getCacheDir(), fileName + ".tmp");
-                        if (tempDest.exists() && !tempDest.delete()) {
-                            throw new InstallException("无法清理旧的临时文件: " + tempDest.getAbsolutePath());
-                        }
-                        if (tempFile.exists() && !tempFile.delete()) {
-                            throw new InstallException("无法清理旧的缓存文件: " + tempFile.getAbsolutePath());
-                        }
-                        appendInstallLog(installLog, "复制到缓存: " + tempDest.getAbsolutePath());
-
-                        FileOutputStream outputStream = new FileOutputStream(tempDest);
-                        try {
-                            byte[] buffer = new byte[8192];
-                            int length;
-                            long total = 0;
-                            long size = inputStream.available();
-                            while ((length = inputStream.read(buffer)) > 0) {
-                                outputStream.write(buffer, 0, length);
-                                total += length;
-                                if (size > 0) {
-                                    int percent = 10 + (int)(total * 20 / size);
-                                    sendToLoadingWebView("onProgress(" + percent + ", '复制文件')");
-                                }
-                            }
-                        } finally {
-                            try {
-                                outputStream.close();
-                            } finally {
-                                inputStream.close();
-                            }
-                        }
-
-                        if (!tempDest.renameTo(tempFile)) {
-                            throw new InstallException("缓存文件落盘失败: " + tempDest.getAbsolutePath());
-                        }
-
-                        appendInstallLog(installLog, "缓存文件就绪: " + tempFile.getAbsolutePath());
-                    } else if ("file".equals(uri.getScheme())) {
-                        tempFile = new File(uri.getPath());
-                        appendInstallLog(installLog, "直接读取本地文件: " + tempFile.getAbsolutePath());
-                    } else {
-                        throw new InstallException("不支持的文件来源: " + uri.getScheme());
-                    }
-
-                    if (tempFile == null || !tempFile.exists()) {
-                        throw new InstallException("待安装文件不存在或读取失败");
-                    }
-                    
-                    appendInstallLog(installLog, "阶段 2/4：检测模组");
-                    sendToLoadingWebView("onProgress(30, '检测模组')");
-                    
-                    if (isSuspiciousPak(tempFile)) {
-                        appendInstallLog(installLog, "检测结果: 命中禁止路径，已阻止安装");
-                        showCheatBlockedMessage(fileName, "该模组包含卡牌逻辑修改，已阻止安装");
-                        if (tempFile.getPath().contains(getCacheDir().getPath()) && !tempFile.delete()) {
-                            appendInstallLog(installLog, "警告: 阻止安装后缓存文件删除失败: " + tempFile.getAbsolutePath());
-                        }
-                        sendToDebugLog(buildInstallErrorLog(installLog, new InstallException("安装被阻止")));
-                        sendLoadingError("安装被阻止");
-                        return;
-                    }
-
-                    appendInstallLog(installLog, "阶段 3/4：安装模组");
-                    sendToLoadingWebView("onProgress(40, '安装模组')");
-
-                    if (fileName.toLowerCase().endsWith(".pak")) {
-                        appendInstallLog(installLog, "安装类型: PAK");
-                        handlePakFile(tempFile, fileName, installLog);
-                        success = true;
-                    } else if (fileName.toLowerCase().endsWith(".xip")) {
-                        appendInstallLog(installLog, "安装类型: XIP");
-                        handleXipPackage(tempFile, fileName, installLog);
-                        success = true;
-                    } else {
-                        throw new InstallException("仅支持安装 PAK 或 XIP 文件: " + fileName);
-                    }
-
-                    if (success) {
-                        appendInstallLog(installLog, "阶段 4/4：刷新模组列表");
-                        refreshModList();
-                        appendInstallLog(installLog, "安装完成");
-                        sendToLoadingWebView("onProgress(100, '完成')");
-                        sendToLoadingWebView("onComplete()");
-                    } else {
-                        sendToDebugLog(buildInstallErrorLog(installLog, new InstallException("安装失败")));
-                        sendLoadingError("安装失败");
-                    }
-                    
-                } catch (Exception e) {
-                    appendInstallLog(installLog, "异常中断: " + e.getClass().getSimpleName() + (e.getMessage() != null ? " - " + e.getMessage() : ""));
-                    Log.e("ModManager", "后台处理失败", e);
-                    sendToDebugLog(buildInstallErrorLog(installLog, e));
-                    sendLoadingError("安装失败");
-                } finally {
-                    isProcessing = false;
-                }
-            }
-        }).start();
-    }
-    
-    private void sendToMainWebView(final String jsCode) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                if (mainWebView != null) {
-                    runJavascript(mainWebView, jsCode);
-                }
-            }
-        });
-    }
-    
-    private void handlePakFile(File pakFile, String fileName, StringBuilder installLog) throws Exception {
-        if (pakFile == null) {
-            throw new InstallException("PAK 文件为空: " + fileName);
-        }
-
-        if (!pakFile.exists()) {
-            throw new InstallException("PAK 文件不存在: " + pakFile.getAbsolutePath());
-        }
-
-        File destFile = new File(GAME_PAK_PATH, fileName);
-        File parent = destFile.getParentFile();
-        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
-            throw new InstallException("无法创建目标目录: " + parent.getAbsolutePath());
-        }
-
-        appendInstallLog(installLog, "复制 PAK 到游戏目录: " + destFile.getAbsolutePath());
-
-        try {
-            ProgressCallback progressCallback = createStageProgressCallback(40, 90, "安装模组");
-            if (pakFile.length() > 50 * 1024 * 1024) {
-                appendInstallLog(installLog, "使用并行复制，大文件大小: " + pakFile.length());
-                copyFileParallel(pakFile, destFile, 4, progressCallback);
-            } else {
-                appendInstallLog(installLog, "使用普通复制，文件大小: " + pakFile.length());
-                copyFileSync(pakFile, destFile, progressCallback);
-            }
-        } catch (Exception e) {
-            throw new InstallException("复制 PAK 失败: " + fileName, e);
-        }
-
-        appendInstallLog(installLog, "PAK 安装完成: " + destFile.getName());
-
-        if (pakFile.getPath().contains(getCacheDir().getPath()) && !pakFile.delete()) {
-            appendInstallLog(installLog, "警告: 缓存 PAK 删除失败: " + pakFile.getAbsolutePath());
-        }
-    }
-    
-    private void handleXipPackage(File xipFile, String packageName, StringBuilder installLog) throws Exception {
-        final File tempDir = new File(getCacheDir(), "xip_temp_" + System.currentTimeMillis());
-        
-        try {
-            if (xipFile == null) {
-                throw new InstallException("整合包文件为空: " + packageName);
-            }
-
-            if (!xipFile.exists()) {
-                throw new InstallException("整合包不存在: " + xipFile.getAbsolutePath());
-            }
-
-            if (!tempDir.exists() && !tempDir.mkdirs() && !tempDir.exists()) {
-                throw new InstallException("无法创建整合包解压目录: " + tempDir.getAbsolutePath());
-            }
-            appendInstallLog(installLog, "创建整合包临时目录: " + tempDir.getAbsolutePath());
-            
-            sendToLoadingWebView("onProgress(45, '解压整合包')");
-            appendInstallLog(installLog, "开始解压整合包: " + packageName);
-            
-            List<File> extractedFiles;
-            try {
-                extractedFiles = extractXipFileSync(xipFile, tempDir);
-            } catch (IOException e) {
-                throw new InstallException("解压整合包失败: " + packageName, e);
-            }
-            appendInstallLog(installLog, "整合包解压完成，提取文件数: " + extractedFiles.size());
-            
-            final List<File> pakFiles = new ArrayList<>();
-            for (File file : extractedFiles) {
-                if (file.getName().toLowerCase().endsWith(".pak")) {
-                    pakFiles.add(file);
-                }
-            }
-            
-            if (pakFiles.isEmpty()) {
-                throw new InstallException("整合包中没有找到 PAK 文件");
-            }
-            appendInstallLog(installLog, "整合包内 PAK 数量: " + pakFiles.size());
-            
-            for (File pakFile : pakFiles) {
-                if (isSuspiciousPak(pakFile)) {
-                    appendInstallLog(installLog, "检测结果: 整合包内存在作弊模组: " + pakFile.getName());
-                    showCheatBlockedMessage(packageName, "整合包包含作弊模组，已阻止安装");
-                    throw new InstallException("整合包包含作弊模组，已阻止安装");
-                }
-            }
-            
-            int total = pakFiles.size();
-            for (int i = 0; i < total; i++) {
-                File pakFile = pakFiles.get(i);
-                int startPercent = 50 + (int)(i * 45.0f / total);
-                int endPercent = 50 + (int)((i + 1) * 45.0f / total);
-                sendToLoadingWebView("onProgress(" + startPercent + ", '安装 " + (i + 1) + "/" + total + "')");
-                appendInstallLog(installLog, "开始安装整合包内 PAK(" + (i + 1) + "/" + total + "): " + pakFile.getName());
-                
-                File destFile = new File(GAME_PAK_PATH, pakFile.getName());
-                File parent = destFile.getParentFile();
-                if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
-                    throw new InstallException("无法创建目标目录: " + parent.getAbsolutePath());
-                }
-                ProgressCallback progressCallback = createStageProgressCallback(startPercent, endPercent, "安装 " + (i + 1) + "/" + total);
-                
-                try {
-                    if (pakFile.length() > 50 * 1024 * 1024) {
-                        appendInstallLog(installLog, "使用并行复制: " + pakFile.length());
-                        copyFileParallel(pakFile, destFile, 4, progressCallback);
-                    } else {
-                        appendInstallLog(installLog, "使用普通复制: " + pakFile.length());
-                        copyFileSync(pakFile, destFile, progressCallback);
-                    }
-                } catch (Exception e) {
-                    throw new InstallException("整合包内 PAK 安装失败: " + pakFile.getName(), e);
-                }
-                appendInstallLog(installLog, "安装完成: " + pakFile.getName());
-            }
-            
-            if (xipFile.getPath().contains(getCacheDir().getPath()) && !xipFile.delete()) {
-                appendInstallLog(installLog, "警告: 缓存整合包删除失败: " + xipFile.getAbsolutePath());
-            }
-            appendInstallLog(installLog, "整合包安装完成: " + packageName);
-            
-        } finally {
-            cleanupTempDir(tempDir);
-        }
-    }
-    
-    private ProgressCallback createStageProgressCallback(final int startPercent, final int endPercent, final String message) {
-        return new ProgressCallback() {
-            @Override
-            public void onProgress(int percent) {
-                int safePercent = Math.max(0, Math.min(100, percent));
-                int adjustedPercent = startPercent + (int) (((long) (endPercent - startPercent) * safePercent) / 100);
-                sendToLoadingWebView("onProgress(" + adjustedPercent + ", '" + message + "')");
-            }
-        };
-    }
-    
-    private List<File> extractXipFileSync(File xipFile, File destDir) throws IOException {
-        List<File> extractedFiles = new ArrayList<>();
-        ZipInputStream zis = null;
-        
-        try {
-            zis = new ZipInputStream(new FileInputStream(xipFile));
-            byte[] buffer = new byte[8192];
-            ZipEntry entry;
-            
-            while ((entry = zis.getNextEntry()) != null) {
-                String entryName = entry.getName();
-                File outFile = new File(destDir, entryName);
-                
-                if (!outFile.getCanonicalPath().startsWith(destDir.getCanonicalPath())) {
-                    continue;
-                }
-                
-                if (entry.isDirectory()) {
-                    outFile.mkdirs();
-                } else {
-                    outFile.getParentFile().mkdirs();
-                    FileOutputStream fos = new FileOutputStream(outFile);
-                    try {
-                        int len;
-                        while ((len = zis.read(buffer)) > 0) {
-                            fos.write(buffer, 0, len);
-                        }
-                    } finally {
-                        fos.close();
-                    }
-                    extractedFiles.add(outFile);
-                }
-                zis.closeEntry();
-            }
-        } finally {
-            if (zis != null) zis.close();
-        }
-        
-        return extractedFiles;
-    }
-    
     // ==================== 辅助方法 ====================
-    
-    private String getCleanFileName(Uri uri) {
-        String fileName = null;
-        
-        try {
-            if (DocumentsContract.isDocumentUri(this, uri)) {
-                String[] projection = {DocumentsContract.Document.COLUMN_DISPLAY_NAME};
-                android.database.Cursor cursor = getContentResolver().query(uri, projection, null, null, null);
-                if (cursor != null && cursor.moveToFirst()) {
-                    fileName = cursor.getString(0);
-                    cursor.close();
-                }
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        
-        if (fileName == null && "content".equals(uri.getScheme())) {
-            try {
-                String[] projection = {android.provider.MediaStore.MediaColumns.DISPLAY_NAME};
-                android.database.Cursor cursor = getContentResolver().query(uri, projection, null, null, null);
-                if (cursor != null && cursor.moveToFirst()) {
-                    fileName = cursor.getString(0);
-                    cursor.close();
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        
-        if (fileName != null && fileName.startsWith("imported_")) {
-            int firstUnderscore = fileName.indexOf("_");
-            if (firstUnderscore != -1 && firstUnderscore + 1 < fileName.length()) {
-                String cleanName = fileName.substring(firstUnderscore + 1);
-                int secondUnderscore = cleanName.indexOf("_");
-                if (secondUnderscore > 0 && cleanName.substring(0, secondUnderscore).matches("\\d+")) {
-                    fileName = cleanName.substring(secondUnderscore + 1);
-                } else {
-                    fileName = cleanName;
-                }
-            }
-        }
-        
-        return fileName;
-    }
     
     private String getFileNameFromUri(Uri uri) {
         String fileName = null;
@@ -1457,196 +994,83 @@ public class ModManagerActivity extends Activity {
         return fileName;
     }
     
-    private List<String> scanAllPaks() {
-        List<String> cheats = new ArrayList<>();
-        File pakDir = new File(GAME_PAK_PATH);
-        if (!pakDir.exists()) return cheats;
-        
-        File[] files = pakDir.listFiles(new FileFilter() {
-            @Override
-            public boolean accept(File file) {
-                String name = file.getName();
-                return name.endsWith(".pak") || name.endsWith(".pak.disabled");
-            }
-        });
-        
-        if (files != null) {
-            for (File file : files) {
-                if (isSuspiciousPak(file)) {
-                    cheats.add(file.getName());
-                }
-            }
-        }
-        return cheats;
-    }
-    
-    private void deleteCheatFiles(List<String> cheatNames) {
-        for (String name : cheatNames) {
-            File file1 = new File(GAME_PAK_PATH, name);
-            File file2 = new File(GAME_PAK_PATH, name.replace(".disabled", ""));
-            if (file1.exists()) file1.delete();
-            if (file2.exists()) file2.delete();
-        }
-    }
-    
     // ==================== 媒体相关 ====================
     
-    private void initMediaPlayer() {
-        mediaPlayer = new MediaPlayer();
-        mediaPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
-        mediaPlayer.setVolume(currentVolume, currentVolume);
-    }
-    
-    private void playBackgroundMusic(String filePath) {
-        try {
-            if (mediaPlayer != null) {
-                mediaPlayer.reset();
-                mediaPlayer.setDataSource(filePath);
-                mediaPlayer.prepare();
-                mediaPlayer.setLooping(true);
-                mediaPlayer.start();
-            }
-        } catch (Exception e) {
-            Log.e("ModManager", "播放背景音乐失败", e);
-        }
-    }
-    
-    private void copyVideoFile(final Uri uri) {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String fileName = getFileNameFromUri(uri);
-                    if (fileName == null) fileName = "custom_video.mp4";
-                    
-                    final File videoFile = new File(getCacheDir(), fileName);
-                    InputStream inputStream = null;
-                    FileOutputStream outputStream = null;
-                    
-                    try {
-                        inputStream = getContentResolver().openInputStream(uri);
-                        outputStream = new FileOutputStream(videoFile);
-                        byte[] buffer = new byte[8192];
-                        int length;
-                        while ((length = inputStream.read(buffer)) > 0) {
-                            outputStream.write(buffer, 0, length);
-                        }
-                    } finally {
-                        if (inputStream != null) inputStream.close();
-                        if (outputStream != null) outputStream.close();
-                    }
-                    
-                    currentVideoPath = "file://" + videoFile.getAbsolutePath();
-                    sharedPreferences.edit().putString(PREF_VIDEO_PATH, currentVideoPath).apply();
-                    
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            String jsCode = "javascript:document.getElementById('bg-video').src = '" + currentVideoPath + "'; document.getElementById('bg-video').play();";
-                            mainWebView.loadUrl(jsCode);
-                            Toast.makeText(ModManagerActivity.this, "视频导入成功", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                } catch (Exception e) {
-                    Log.e("ModManager", "视频导入失败", e);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Toast.makeText(ModManagerActivity.this, "视频导入失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            }
-        }).start();
-    }
-    
-    private void copyAudioFile(final Uri uri) {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String fileName = getFileNameFromUri(uri);
-                    if (fileName == null) fileName = "background_music.mp3";
-                    
-                    final File audioFile = new File(getCacheDir(), fileName);
-                    InputStream inputStream = null;
-                    FileOutputStream outputStream = null;
-                    
-                    try {
-                        inputStream = getContentResolver().openInputStream(uri);
-                        outputStream = new FileOutputStream(audioFile);
-                        byte[] buffer = new byte[8192];
-                        int length;
-                        while ((length = inputStream.read(buffer)) > 0) {
-                            outputStream.write(buffer, 0, length);
-                        }
-                    } finally {
-                        if (inputStream != null) inputStream.close();
-                        if (outputStream != null) outputStream.close();
-                    }
-                    
-                    currentAudioPath = audioFile.getAbsolutePath();
-                    sharedPreferences.edit().putString(PREF_AUDIO_PATH, currentAudioPath).apply();
-                    
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            playBackgroundMusic(currentAudioPath);
-                        }
-                    });
-                } catch (Exception e) {
-                    Log.e("ModManager", "音频导入失败", e);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Toast.makeText(ModManagerActivity.this, "音频导入失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                }
-            }
-        }).start();
-    }
-    
-    private void cleanupTempDir(File tempDir) {
-        if (tempDir != null && tempDir.exists()) {
-            deleteRecursive(tempDir);
-        }
-    }
-    
-    private void deleteRecursive(File file) {
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    deleteRecursive(child);
-                }
+    /** 真全屏：WebView 铺到状态栏/导航栏底下，别让界面被系统条压下去 104px。 */
+    private void applyEdgeToEdge() {
+        Window w = getWindow();
+        View decor = w.getDecorView();   // 先确保 DecorView 建出来，否则 getInsetsController 会 NPE
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = decor.getWindowInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             }
         }
-        file.delete();
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN);
     }
-    
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_FULLSCREEN);
+            applyEdgeToEdge();
         }
     }
-    
+
+    /**
+     * 回到启动器（从游戏回来、从最近任务切回来、选完文件回来）。
+     *
+     * <p>拆进程以后「这一局结束」是能感知到的：启动器在主进程之外活着，
+     * 游戏那个 task 结束以后系统把我们切回前台，于是走到这里。
+     * 这里做两件事：停掉看门狗、让界面重新拉一遍模组 / kmod 状态 / 崩溃记录。
+     *
+     * <p>崩溃卡的展示完全复用既有链路：{@code kmodOnCrash} 发现
+     * {@code severity != none} 就会弹「上次启动异常退出」。
+     */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (gameSessionActive) {
+            // 能看见启动器了，就说明这一局结束了（无论正常退出还是崩了）
+            gameSessionActive = false;
+            stopGameWatchdog();
+        }
+        if (webViewLoaded) {
+            kmodNotify("kmodOnLauncherResume", "{}");
+        }
+    }
+
+    /**
+     * 离开启动器（进游戏、切到后台）。
+     *
+     * <p>0.6 起没有背景音乐了（那是旧横屏界面的东西），这里只留一个空实现：
+     * 拆进程以后启动器一直在后台活着，以前得手动停 BGM。
+     */
+    @Override
+    protected void onPause() {
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (mediaPlayer != null) {
-            mediaPlayer.release();
-            mediaPlayer = null;
-        }
-        copyExecutor.shutdown();
+        gameSessionActive = false;
+        gameWatchdog.removeCallbacksAndMessages(null);
+        unregisterInstallReceiver();
+        kmodExecutor.shutdown();
         if (mainWebView != null) {
             mainWebView.destroy();
         }
@@ -1668,31 +1092,856 @@ public class ModManagerActivity extends Activity {
             return;
         }
         
-        if (resultCode == RESULT_OK && data != null) {
-            Uri uri = data.getData();
-            if (uri != null) {
-                switch (requestCode) {
-                    case FILE_SELECT_CODE:
-                        handleSelectedFile(uri);
-                        break;
-                    case FILE_SELECT_VIDEO_CODE:
-                        copyVideoFile(uri);
-                        break;
-                    case FILE_SELECT_AUDIO_CODE:
-                        copyAudioFile(uri);
-                        break;
+        if (requestCode == FILE_SELECT_KMOD_CODE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                kmodInstallFromUri(data.getData());
+            } else {
+                kmodNotify("kmodOnInstalled", "{\"ok\":false,\"cancelled\":true}");
+            }
+            return;
+        }
+    }
+    
+    // ==================== kmod 辅助 ====================
+    
+    private interface KmodJob {
+        String run() throws Exception;
+    }
+    
+    /** 在后台线程跑一段 kmod 读写，完成后把 JSON 交给 JS 的回调函数 */
+    private void kmodAsync(final String callback, final KmodJob job) {
+        if (kmodStore == null) {
+            kmodNotify(callback, "{\"ok\":false,\"error\":\"kmod 数据层未初始化\"}");
+            return;
+        }
+        kmodExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String result;
+                try {
+                    result = job.run();
+                } catch (Throwable t) {
+                    Log.e("ModManager", "kmod 操作失败", t);
+                    result = "{\"ok\":false,\"error\":" + JSONObject.quote(String.valueOf(t)) + "}";
+                }
+                kmodNotify(callback, result);
+            }
+        });
+    }
+    
+    private void kmodNotify(final String callback, final String json) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                // 外部打开 / 选择器安装：装完把装载页收起来（它会顺带刷新列表，
+                // 并把安装期间挂起的外部 intent 补处理掉）
+                if ("kmodOnInstalled".equals(callback) && isProcessing) {
+                    isProcessing = false;
+                    hideLoadingScreen();
+                }
+                runJavascript(mainWebView, callback + "(" + toJsString(json) + ")");
+            }
+        });
+    }
+    
+    /** 从系统选择器拿到的 .kmod / .pak 先落到缓存，再交给 KmodStore 安装 */
+    private void kmodInstallFromUri(final Uri uri) {
+        kmodInstallFromUri(uri, getFileNameFromUri(uri));
+    }
+    
+    /**
+     * 安装一个外部 Uri。
+     *
+     * displayName 是用户看到的名字（file manager 的 DISPLAY_NAME），必须一路传下去：
+     * 缓存文件只是中转，名字丢了 mods/ 里就会变成 kmod_upload_169…（R-2 回归）。
+     *
+     * 这条路上什么东西都可能来：QQ 的 fileprovider、文件管理器、系统选择器。所以：
+     *   · 读流是三级兜底（openInputStream → openFileDescriptor → 直接当路径读）；
+     *   · 大文件先亮装载页（旧版就是「点了就开始装」的感觉），小文件只弹 Toast；
+     *   · 全过程进调试日志（导出日志里能看到 uri、名字、大小），别再出现「点了没反应」。
+     */
+    private void kmodInstallFromUri(final Uri uri, final String displayName) {
+        final String display = (displayName == null || displayName.isEmpty())
+                ? getFileNameFromUri(uri) : displayName;
+        final long knownSize = querySize(uri);
+        final boolean showLoading = knownSize <= 0 || knownSize > 4L * 1024 * 1024;
+        if (showLoading) {
+            isProcessing = true;
+            showLoadingScreen();
+            sendToLoadingWebView("onStart('装文件')");
+        }
+        debugLogInternal("开始安装: " + display + "（" + (knownSize > 0 ? knownSize + " B" : "大小未知")
+                + "，来源 " + uri.getScheme() + "）");
+
+        kmodAsync("kmodOnInstalled", new KmodJob() {
+            @Override
+            public String run() throws Exception {
+                // 后缀要保留：KmodStore 靠它判断是模组包还是 pak（判断不出来的按内容认）
+                String ext = ".kmod";
+                if (display != null) {
+                    String lower = display.toLowerCase();
+                    if (lower.endsWith(".pak")) ext = ".pak";
+                    else if (lower.endsWith(".xip")) ext = ".xip";
+                    else if (lower.endsWith(".zip")) ext = ".zip";
+                }
+                File tmp = new File(getCacheDir(), "kmod_upload_" + System.currentTimeMillis() + ext);
+                InputStream in = null;
+                OutputStream out = null;
+                try {
+                    in = openUriStream(uri);
+                    if (in == null) {
+                        throw new IOException("读不到这个文件（" + uri + "）");
+                    }
+                    out = new FileOutputStream(tmp);
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    long total = 0L;
+                    long lastReport = 0L;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        total += n;
+                        if (showLoading && knownSize > 0 && total - lastReport > 2L * 1024 * 1024) {
+                            lastReport = total;
+                            int percent = 10 + (int) (total * 50 / knownSize);
+                            sendToLoadingWebView("onProgress(" + Math.min(percent, 60) + ", '复制文件')");
+                        }
+                    }
+                    out.flush();
+                    debugLogInternal("已读到缓存: " + total + " B");
+                } finally {
+                    if (in != null) try { in.close(); } catch (Exception ignored) { }
+                    if (out != null) try { out.close(); } catch (Exception ignored) { }
+                }
+                if (showLoading) {
+                    sendToLoadingWebView("onProgress(65, '安装')");
+                }
+                try {
+                    String result = kmodStore.install(tmp, display);
+                    debugLogInternal("安装结果: " + result);
+                    return result;
+                } finally {
+                    if (tmp.exists() && !tmp.delete()) {
+                        Log.w("ModManager", "缓存文件删除失败: " + tmp);
+                    }
                 }
             }
+        });
+    }
+
+    /**
+     * 三级兜底地打开一个 Uri 的输入流。
+     *
+     * <p>第三方 App（QQ、各种文件管理器）给的 content:// 不一定规规矩矩：
+     * 有的只实现 openFileDescriptor，有的只有文件路径。旧版遇到读不了就直接失败，
+     * 用户看到的就是「点了 RARDS 什么也没发生」。
+     */
+    private InputStream openUriStream(Uri uri) {
+        // 1. 标准姿势
+        try {
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in != null) return in;
+        } catch (Throwable t) {
+            Log.w("ModManager", "openInputStream 失败: " + uri + " / " + t);
         }
+        // 2. 有些 provider 只认 openFileDescriptor
+        try {
+            android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd != null) {
+                // AutoCloseInputStream：流关掉的时候把 pfd 一起关掉
+                return new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+            }
+        } catch (Throwable t) {
+            Log.w("ModManager", "openFileDescriptor 失败: " + uri + " / " + t);
+        }
+        // 3. file:// 或带真实路径的 content://
+        try {
+            String path = uri.getPath();
+            if (path != null && new File(path).isFile()) {
+                return new FileInputStream(path);
+            }
+        } catch (Throwable t) {
+            Log.w("ModManager", "按路径打开失败: " + uri + " / " + t);
+        }
+        return null;
+    }
+
+    /** 问 provider 要文件大小；要不到返回 0（装载页就不显示进度百分比） */
+    private long querySize(Uri uri) {
+        try {
+            if ("file".equals(uri.getScheme())) {
+                String path = uri.getPath();
+                if (path != null) return new File(path).length();
+            }
+            android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd != null) {
+                try {
+                    return pfd.getStatSize();
+                } finally {
+                    pfd.close();
+                }
+            }
+        } catch (Throwable ignored) { }
+        try {
+            android.database.Cursor cursor = getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.SIZE}, null, null, null);
+            if (cursor != null) {
+                try {
+                    if (cursor.moveToFirst()) return cursor.getLong(0);
+                } finally {
+                    cursor.close();
+                }
+            }
+        } catch (Throwable ignored) { }
+        return 0L;
     }
     
-    private void handleSelectedFile(Uri uri) {
-        String fileName = getFileNameFromUri(uri);
-        if (fileName != null) {
-            processFileInBackground(uri, fileName);
+    // ==================== 端内更新（P0-3） ====================
+
+    private String installResultAction() {
+        return resolvePackageName() + ACTION_INSTALL_RESULT;
+    }
+
+    /**
+     * 系统安装器的结果会发到我们自己（PackageInstaller 的 PendingIntent）。
+     *
+     * <p>STATUS_PENDING_USER_ACTION 表示还要用户在系统弹窗里点一下「安装」，
+     * 这时要把那个确认界面拉起来；其余状态直接回给界面。
+     */
+    private void registerInstallReceiver() {
+        if (installReceiver != null) {
+            return;
+        }
+        installReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
+                        PackageInstaller.STATUS_FAILURE);
+                String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) {
+                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            startActivity(confirm);
+                        } catch (Throwable t) {
+                            Log.w("ModManager", "拉起安装确认界面失败", t);
+                        }
+                    }
+                    JSONObject o = new JSONObject();
+                    try {
+                        o.put("ok", true);
+                        o.put("pending", true);
+                        o.put("message", "在系统弹窗里点「安装」");
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                    notifyUpdate(installCallback, o);
+                    return;
+                }
+
+                updateRunning = false;
+                String callback = installCallback;
+                installCallback = "updateOnInstalled";
+                JSONObject o = new JSONObject();
+                try {
+                    o.put("ok", status == PackageInstaller.STATUS_SUCCESS);
+                    o.put("status", status);
+                    o.put("message", status == PackageInstaller.STATUS_SUCCESS
+                            ? "装好了，重新打开就是新版本" : ("安装器返回 " + status));
+                    if (message != null && !message.isEmpty()) {
+                        o.put("error", message);
+                    }
+                } catch (Exception ignored) {
+                    // ignore
+                }
+                notifyUpdate(callback, o);
+            }
+        };
+        IntentFilter filter = new IntentFilter(installResultAction());
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(installReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(installReceiver, filter);
+            }
+        } catch (Throwable t) {
+            Log.w("ModManager", "注册安装结果广播失败", t);
+            installReceiver = null;
         }
     }
-    
+
+    private void unregisterInstallReceiver() {
+        if (installReceiver == null) {
+            return;
+        }
+        try {
+            unregisterReceiver(installReceiver);
+        } catch (Throwable ignored) {
+            // 没注册成功 / 已经注销
+        }
+        installReceiver = null;
+    }
+
+    private void notifyUpdate(final String callback, final JSONObject payload) {
+        final String json = payload == null ? "{}" : payload.toString();
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, callback + "(" + toJsString(json) + ")");
+            }
+        });
+    }
+
+    private void notifyUpdateStage(final String phase, final String detail) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, "updateOnStage(" + toJsString(phase) + ","
+                        + toJsString(detail) + ")");
+            }
+        });
+    }
+
+    private void notifyUpdateProgress(final int percent, final String phase, final String detail) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, "updateOnProgress(" + percent + ","
+                        + toJsString(phase) + "," + toJsString(detail) + ")");
+            }
+        });
+    }
+
+    private void failUpdate(final String error, final String hint) {
+        updateRunning = false;
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", false);
+            o.put("error", error == null ? "未知错误" : error);
+            if (hint != null) {
+                o.put("hint", hint);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+        Log.e("ModManager", "端内更新失败: " + error);
+        recordDebugLog("端内更新失败: " + error);
+        notifyUpdate("updateOnError", o);
+    }
+
+    private static String fmtBytes(long bytes) {
+        if (bytes < 0) {
+            return "?";
+        }
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1048576) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        if (bytes < 1073741824L) {
+            return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
+        }
+        return String.format(Locale.US, "%.2f GB", bytes / 1073741824.0);
+    }
+
+    /**
+     * 整条端内更新流水线：检查 → 下载（可续传）→ 注入 → 重签 → 丢给系统安装器。
+     *
+     * <p>全程在 kmodExecutor 这个后台线程上跑；失败只删临时文件，原安装不动。
+     */
+    private void startUpdateRun() {
+        if (updateRunning) {
+            return;
+        }
+        updateRunning = true;
+        kmodExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean keepRunningForInstall = false;
+                try {
+                    notifyUpdateStage("检查", "读官方包版本（只下几小段）");
+                    RardsUpdater.Remote remote = RardsUpdater.probe(RardsUpdater.OFFICIAL_URL, 20000);
+                    if (!remote.ok()) {
+                        failUpdate("读不到官方包版本：" + remote.error,
+                                "检查一下网络；官方站在国内，不需要梯子。");
+                        return;
+                    }
+                    notifyUpdate("updateOnProbe", remote.toJson());
+
+                    boolean sameVersion = remote.versionName != null
+                            && remote.versionName.equals(OfficialPackage.VERSION_NAME);
+                    // 已经下过同一个官方包：不重复下 1.2 GB，直接拿它重新注入
+                    // （装失败想重试、或者想重新注入一次，都走这里）
+                    boolean reuseDownload = sameVersion
+                            && RardsUpdater.officialFile(ModManagerActivity.this).exists();
+
+                    long need = (remote.size > 0 ? remote.size : OfficialPackage.SIZE) * 3L;
+                    long free = RardsUpdater.freeBytes(ModManagerActivity.this);
+                    if (need <= 0) {
+                        need = 3L * 1024 * 1024 * 1024;
+                    }
+                    if (free > 0 && free < need) {
+                        failUpdate("空间不够：注入过程峰值要 " + fmtBytes(need)
+                                        + "，现在只剩 " + fmtBytes(free) + "。",
+                                "清掉 update/ 里的旧临时文件，或者腾一点存储再来。");
+                        return;
+                    }
+
+                    if (reuseDownload) {
+                        notifyUpdateStage("下载", "update/ 里已经有官方 " + remote.versionName
+                                + "，跳过下载");
+                    } else {
+                        notifyUpdateStage("下载", "官方包约 " + fmtBytes(remote.size) + "，可以断点续传");
+                        RardsUpdater.DownloadResult download = RardsUpdater.download(
+                                ModManagerActivity.this, remote, new RardsUpdater.Progress() {
+                                    @Override
+                                    public void onProgress(int percent, String phase, String detail) {
+                                        notifyUpdateProgress(percent, phase, detail);
+                                    }
+                                });
+                        if (download.cancelled) {
+                            updateRunning = false;
+                            failUpdate("下载已取消（.part 留着，下次续传）", "再点「下载并注入」会从断点继续。");
+                            return;
+                        }
+                        if (!download.ok) {
+                            failUpdate("下载失败：" + download.error, "断点已经存着，重试会接着下。");
+                            return;
+                        }
+                    }
+
+                    notifyUpdateStage("注入", "改清单 / 换名字 / 换图标 / 重签（1.2 GB 走磁盘速度）");
+                    RardsUpdater.InjectResult injected = RardsUpdater.inject(
+                            ModManagerActivity.this, RardsUpdater.officialFile(ModManagerActivity.this),
+                            new RardsUpdater.Progress() {
+                                @Override
+                                public void onProgress(int percent, String phase, String detail) {
+                                    if (detail != null) {
+                                        notifyUpdateStage("注入", detail);
+                                    }
+                                }
+                            });
+                    if (!injected.ok) {
+                        // 官方包留着：重试时走「跳过下载」，不用再下 1.2 GB
+                        failUpdate("注入失败：" + injected.error,
+                                "原来的安装没动；官方包留在 update/ 里，重试不用再下载。");
+                        return;
+                    }
+
+                    notifyUpdateStage("安装", "注入好了：" + injected.apk.getName()
+                            + "（" + fmtBytes(injected.size) + "）");
+                    keepRunningForInstall = true;
+                    installApk(injected.apk);
+                } catch (Throwable t) {
+                    Log.e("ModManager", "端内更新异常", t);
+                    StringWriter sw = new StringWriter();
+                    t.printStackTrace(new PrintWriter(sw));
+                    failUpdate(String.valueOf(t.getMessage() == null ? t : t.getMessage()),
+                            "堆栈已经写进日志，导出日志能看到。");
+                } finally {
+                    if (!keepRunningForInstall) {
+                        updateRunning = false;
+                    }
+                }
+            }
+        });
+    }
+
+    /** 交给系统安装器：PackageInstaller 会话 + PendingIntent 回执 */
+    private void installApk(final File apk) {
+        installApk(apk, "updateOnInstalled");
+    }
+
+    /** @param callback 安装结果 / 待确认 / 失败时回给界面的 JS 函数名 */
+    private void installApk(final File apk, final String callback) {
+        installCallback = callback;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                        Intent grant = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName()));
+                        grant.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(grant);
+                        updateRunning = false;
+                        JSONObject o = new JSONObject();
+                        try {
+                            o.put("ok", false);
+                            o.put("error", "先去系统设置里允许 RARDS 安装应用，再回来点安装");
+                        } catch (Exception ignored) {
+                            // ignore
+                        }
+                        notifyUpdate(callback, o);
+                        installCallback = "updateOnInstalled";
+                        return;
+                    }
+
+                    PackageInstaller installer = getPackageManager().getPackageInstaller();
+                    PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                            PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                    params.setSize(apk.length());
+                    int sessionId = installer.createSession(params);
+                    PackageInstaller.Session session = installer.openSession(sessionId);
+                    FileInputStream in = null;
+                    OutputStream out = null;
+                    try {
+                        in = new FileInputStream(apk);
+                        out = session.openWrite("base.apk", 0, apk.length());
+                        byte[] buf = new byte[1 << 20];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                        session.fsync(out);
+                    } finally {
+                        if (in != null) try { in.close(); } catch (Exception ignored) { }
+                        if (out != null) try { out.close(); } catch (Exception ignored) { }
+                        try { session.close(); } catch (Exception ignored) { }
+                    }
+
+                    Intent result = new Intent(installResultAction());
+                    result.setPackage(getPackageName());
+                    PendingIntent pending = PendingIntent.getBroadcast(ModManagerActivity.this, 0,
+                            result, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                    session.commit(pending.getIntentSender());
+                    recordDebugLog("端内更新：已提交安装会话 " + sessionId);
+                    notifyUpdateStage("安装", "已交给系统安装器，等它弹窗");
+                } catch (Throwable t) {
+                    Log.e("ModManager", "提交安装失败", t);
+                    failUpdate("提交安装失败：" + (t.getMessage() == null ? t : t.getMessage()),
+                            "包还在 update/ 里，可以重新来一次。");
+                }
+            }
+        });
+    }
+
+    // ==================== RARDS 自更新（小包，P0-5） ====================
+
+    /**
+     * 「检查」：读 RARDS 自己的 release，再读里面的 payload.json。
+     *
+     * <p>不下载小包本身（几 MB 下载留给用户点「更新」）；这里只搞清楚
+     * 「有没有新版 / 小包多大 / 要换几个文件 / 底包对不对得上」。
+     * 永不抛异常，失败也是 JSON（{@code ok:false} + error）。
+     */
+    private JSONObject radsCheckInternal(int timeoutMs) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", true);
+            out.put("local", KmodStore.RARDS_VERSION);
+            out.put("source", SelfUpdate.RARDS_API == null ? "" : SelfUpdate.RARDS_API);
+
+            SelfUpdate.Release release = SelfUpdate.queryRards(timeoutMs);
+            JSONObject r = new JSONObject();
+            r.put("ok", release.ok);
+            if (release.ok) {
+                r.put("tag", release.tag);
+                r.put("title", release.title);
+                r.put("url", release.url);
+                r.put("published", release.published);
+                if (release.notes != null) {
+                    r.put("notes", release.notes);
+                }
+                RardsSelfUpdate.Info info = RardsSelfUpdate.resolve(release, timeoutMs);
+                // release 标题里认不出 0.6.1 时，用 payload.json 里的版本兜底
+                String latest = release.version == null ? info.version : release.version;
+                boolean hasNew = latest != null && !latest.isEmpty()
+                        && KmodStore.compareVersion(latest, KmodStore.RARDS_VERSION) > 0;
+                // 只有真有新版才把信息留着给「更新 RARDS」用，避免手滑把版本装回去
+                radsInfo = (info.ok && hasNew) ? info : null;
+                r.put("latest", latest == null ? "" : latest);
+                r.put("hasNew", hasNew);
+                r.put("payload", new JSONObject(Catalog.Json.write(info.toMap())));
+            } else {
+                r.put("error", release.error);
+                radsInfo = null;
+            }
+            out.put("release", r);
+        } catch (Throwable t) {
+            try {
+                out.put("ok", false);
+                out.put("error", String.valueOf(t.getMessage() == null ? t : t.getMessage()));
+            } catch (Exception ignored) {
+                // ignore
+            }
+            radsInfo = null;
+        }
+        return out;
+    }
+
+    private void notifyRadsStage(final String phase, final String detail) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, "radsOnStage(" + toJsString(phase) + ","
+                        + toJsString(detail) + ")");
+            }
+        });
+    }
+
+    private void notifyRadsProgress(final int percent, final String phase, final String detail) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, "radsOnProgress(" + percent + ","
+                        + toJsString(phase) + "," + toJsString(detail) + ")");
+            }
+        });
+    }
+
+    private void failRads(final String error, final String hint) {
+        updateRunning = false;
+        installCallback = "updateOnInstalled";
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", false);
+            o.put("error", error == null ? "未知错误" : error);
+            if (hint != null) {
+                o.put("hint", hint);
+            }
+        } catch (Exception ignored) {
+            // ignore
+        }
+        Log.e("ModManager", "RARDS 自更新失败: " + error);
+        recordDebugLog("RARDS 自更新失败: " + error);
+        notifyUpdate("radsOnError", o);
+    }
+
+    /**
+     * 「更新 RARDS」：下小包 → 用已装的包换掉我们的文件 → 重签 → 交给系统安装。
+     *
+     * <p>和游戏本体更新（{@link #startUpdateRun()}）是两条流水线：那条要下 1.2 GB 官方包
+     * 再整包注入；这条只下几 MB 小包，游戏数据一个字节都不碰。
+     */
+    private void startRadsUpdateRun() {
+        if (updateRunning) {
+            notifyRadsStage("等一下", "还有一条更新在跑，等它结束");
+            return;
+        }
+        updateRunning = true;
+        kmodExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                boolean keepRunningForInstall = false;
+                try {
+                    RardsSelfUpdate.Info info = radsInfo;
+                    if (info == null || !info.ok) {
+                        notifyRadsStage("检查", "读发布源和小包信息");
+                        info = RardsSelfUpdate.resolve(SelfUpdate.queryRards(15000), 20000);
+                        radsInfo = info.ok ? info : null;
+                    }
+                    if (info == null || !info.ok) {
+                        failRads("读不到小包：" + (info == null ? "没有发布源" : info.error),
+                                "也可以去 release 页下完整包覆盖安装。");
+                        return;
+                    }
+                    // 兜底：release 被回滚 / 页面残留旧状态时，别把版本装回去
+                    if (KmodStore.compareVersion(info.version, KmodStore.RARDS_VERSION) <= 0) {
+                        radsInfo = null;
+                        failRads("发布源里是 " + info.version + "，不比现在的 "
+                                        + KmodStore.RARDS_VERSION + " 新。",
+                                "已经是最新就不用更新；想重装可以下完整包。");
+                        return;
+                    }
+
+                    File base = new File(getApplicationInfo().sourceDir);
+                    long need = RardsUpdater.selfUpdateNeed(base.length());
+                    long free = RardsUpdater.freeBytes(ModManagerActivity.this);
+                    if (free > 0 && free < need) {
+                        failRads("空间不够：打新包要 " + fmtBytes(need)
+                                        + "，现在只剩 " + fmtBytes(free) + "。",
+                                "清掉 update/ 里的临时文件，或者腾一点存储再来。");
+                        return;
+                    }
+
+                    notifyRadsStage("下载小包", info.zipName + "（" + fmtBytes(info.zipSize) + "，"
+                            + info.fileCount + " 个文件）");
+                    File zip = RardsUpdater.payloadFile(ModManagerActivity.this, info.version);
+                    JSONObject download = new JSONObject(Catalog.download(info.zipUrl,
+                            info.zipSha256, info.zipSize, zip, new Catalog.Progress() {
+                                @Override
+                                public void onProgress(int percent, String phase) {
+                                    notifyRadsProgress(percent, "下载小包", phase);
+                                }
+                            }, 30000));
+                    if (!download.optBoolean("ok")) {
+                        failRads("下载小包失败：" + download.optString("error"),
+                                download.optBoolean("cancelled")
+                                        ? "小包只有几 MB，再点一次会重新下。"
+                                        : "GitHub 连不上时，可以在 release 页手动下完整包。");
+                        return;
+                    }
+
+                    File out = RardsUpdater.selfUpdateFile(ModManagerActivity.this, info.version);
+                    if (out.exists() && !out.delete()) {
+                        failRads("旧的产物删不掉：" + out.getName(), "清一下 update/ 再试。");
+                        return;
+                    }
+                    notifyRadsStage("换文件", "已装的 " + fmtBytes(base.length()) + " → 新包（只换 "
+                            + info.fileCount + " 个文件，其余原样搬）");
+                    RardsSelfUpdate.Result built = RardsSelfUpdate.apply(base, zip, out,
+                            RardsKeys.load(ModManagerActivity.this), new RardsSelfUpdate.Progress() {
+                                @Override
+                                public void onProgress(int percent, String phase, String detail) {
+                                    notifyRadsProgress(percent, phase, detail);
+                                }
+                            });
+                    if (!built.ok) {
+                        failRads("打新包失败：" + built.error,
+                                "原来的安装没动；小包留在 update/ 里，重试不用再下。");
+                        return;
+                    }
+
+                    notifyRadsStage("安装", built.apk.getName() + "（" + fmtBytes(built.size) + "，"
+                            + built.replaced + " 个文件换新）");
+                    keepRunningForInstall = true;
+                    installApk(built.apk, "radsOnInstalled");
+                } catch (Throwable t) {
+                    Log.e("ModManager", "RARDS 自更新异常", t);
+                    StringWriter sw = new StringWriter();
+                    t.printStackTrace(new PrintWriter(sw));
+                    failRads(String.valueOf(t.getMessage() == null ? t : t.getMessage()),
+                            "堆栈已经写进日志，导出日志能看到。");
+                } finally {
+                    if (!keepRunningForInstall) {
+                        updateRunning = false;
+                    }
+                }
+            }
+        });
+    }
+
+    // ==================== 发现 → 下载 → 安装（P1-5） ====================
+
+    /**
+     * 从 kmod 官方索引装一个模组。
+     *
+     * <p>索引里的 URL / sha256 都不信任界面传过来的参数：这里重新拉一遍索引，
+     * 按 id + version 找条目，下载完先对 sha256，对了才交给 {@link KmodStore#install}。
+     * 只允许 https，下载缓存放 getCacheDir()，装完删掉。
+     */
+    private String catalogInstallInternal(String id, String version) {
+        JSONObject out = new JSONObject();
+        File tmp = null;
+        try {
+            if (id == null || !id.matches("^[a-z0-9_]+$")) {
+                throw new IOException("模组 id 不合法：" + id);
+            }
+            String catalogJson = Catalog.fetch(20000, true);
+            JSONObject catalog = new JSONObject(catalogJson);
+            if (!catalog.optBoolean("ok")) {
+                throw new IOException(catalog.optString("error", "索引读不到"));
+            }
+            JSONArray mods = catalog.optJSONArray("mods");
+            JSONObject mod = null;
+            for (int i = 0; mods != null && i < mods.length(); i++) {
+                JSONObject candidate = mods.optJSONObject(i);
+                if (candidate != null && id.equals(candidate.optString("id"))) {
+                    mod = candidate;
+                    break;
+                }
+            }
+            if (mod == null) {
+                throw new IOException("索引里没有 " + id);
+            }
+            JSONArray versions = mod.optJSONArray("versions");
+            JSONObject chosen = null;
+            for (int i = 0; versions != null && i < versions.length(); i++) {
+                JSONObject candidate = versions.optJSONObject(i);
+                if (candidate == null) {
+                    continue;
+                }
+                if (version != null && !version.isEmpty()
+                        && !version.equals(candidate.optString("version"))) {
+                    continue;
+                }
+                JSONArray platforms = candidate.optJSONArray("platforms");
+                boolean android = platforms == null || platforms.length() == 0;
+                for (int k = 0; platforms != null && k < platforms.length(); k++) {
+                    if ("Android".equalsIgnoreCase(platforms.optString(k))) {
+                        android = true;
+                        break;
+                    }
+                }
+                if (!android) {
+                    continue;
+                }
+                if (candidate.optString("sha256").length() != 64) {
+                    continue;
+                }
+                chosen = candidate;
+                break;
+            }
+            if (chosen == null) {
+                throw new IOException("索引里 " + id + " 没有可装的 Android 版本"
+                        + (version == null || version.isEmpty() ? "" : "（" + version + "）"));
+            }
+
+            String url = chosen.optString("url");
+            String sha256 = chosen.optString("sha256");
+            long size = chosen.optLong("size", 0L);
+            String displayVersion = chosen.optString("version", "0");
+            File dir = new File(getCacheDir(), "catalog");
+            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+                throw new IOException("建不了缓存目录");
+            }
+            // 文件名保留 id + 版本：装进 mods/ 以后用户还能认出来
+            tmp = new File(dir, id + "-" + displayVersion + ".kmod");
+            final String phasePrefix = id + " v" + displayVersion;
+            String downloadJson = Catalog.download(url, sha256, size, tmp, new Catalog.Progress() {
+                @Override
+                public void onProgress(int percent, String phase) {
+                    notifyCatalogProgress(percent, phasePrefix + " · " + (phase == null ? "" : phase));
+                }
+            }, 60000);
+            JSONObject download = new JSONObject(downloadJson);
+            if (!download.optBoolean("ok")) {
+                throw new IOException(download.optString("error", "下载失败"));
+            }
+
+            String installJson = kmodStore.install(tmp, tmp.getName());
+            JSONObject installed = new JSONObject(installJson);
+            if (!installed.optBoolean("ok")) {
+                throw new IOException(installed.optString("error", "安装失败"));
+            }
+
+            out.put("ok", true);
+            out.put("id", id);
+            out.put("name", installed.optString("name", id));
+            out.put("version", displayVersion);
+            out.put("file", installed.optString("file", ""));
+            out.put("sha256", sha256);
+            recordDebugLog("发现页安装成功: " + id + " v" + displayVersion);
+        } catch (Throwable t) {
+            Log.e("ModManager", "发现页安装失败", t);
+            try {
+                out.put("ok", false);
+                out.put("id", id == null ? "" : id);
+                out.put("error", t.getMessage() == null ? String.valueOf(t) : t.getMessage());
+            } catch (Exception ignored) {
+                // ignore
+            }
+        } finally {
+            if (tmp != null && tmp.exists() && !tmp.delete()) {
+                Log.w("ModManager", "缓存包删不掉: " + tmp);
+            }
+        }
+        return out.toString();
+    }
+
+    private void notifyCatalogProgress(final int percent, final String phase) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                runJavascript(mainWebView, "catalogOnProgress(" + percent + ","
+                        + toJsString(phase) + ")");
+            }
+        });
+    }
+
     // ==================== JS 接口 ====================
     
     public class JSInterface {
@@ -1733,192 +1982,8 @@ public void openInBrowser(final String url) {
 }
         @JavascriptInterface
         public void refreshModList() {
-            ModManagerActivity.this.refreshModList();
-        }
-        
-        @JavascriptInterface
-        public void saveModOrder(final String orderJson) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        JSONArray order = new JSONArray(orderJson);
-                        File modDir = new File(GAME_PAK_PATH);
-                        if (!modDir.exists()) return;
-                        
-                        // 获取所有启用的模组文件（按基础名映射）
-                        final Map<String, File> enabledMods = new HashMap<String, File>();
-                        File[] files = modDir.listFiles();
-                        if (files != null) {
-                            for (File f : files) {
-                                String name = f.getName();
-                                if (name.endsWith(".pak") && !name.contains(".disabled")) {
-                                    String baseName = extractBaseName(name);
-                                    enabledMods.put(baseName, f);
-                                }
-                            }
-                        }
-                        
-                        // 逐个重命名
-                        for (int i = 0; i < order.length(); i++) {
-                            String baseName = order.getString(i);
-                            File currentFile = enabledMods.get(baseName);
-                            if (currentFile == null) continue;
-                            
-                            // 优先级：越靠前数字越大
-                            int priority = (order.length() - i) * 100;
-                            String newName = generatePriorityFileName(baseName, priority, true);
-                            File targetFile = new File(GAME_PAK_PATH, newName);
-                            
-                            // 如果目标已存在且不是当前文件，先删除
-                            if (targetFile.exists() && !targetFile.equals(currentFile)) {
-                                targetFile.delete();
-                            }
-                            
-                            // 如果路径不同才重命名
-                            if (!currentFile.equals(targetFile)) {
-                                boolean success = currentFile.renameTo(targetFile);
-                                if (!success) {
-                                    Log.e("ModManager", "重命名失败: " + currentFile.getName() + " → " + targetFile.getName());
-                                }
-                            }
-                        }
-                        
-                        refreshModList();
-                        
-                    } catch (Exception e) {
-                        Log.e("ModManager", "保存顺序失败", e);
-                    }
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void installMod() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("*/*");
-                    startActivityForResult(intent, FILE_SELECT_CODE);
-                    Toast.makeText(ModManagerActivity.this, "请选择 PAK 或 XIP 文件", Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void deleteMod(final String modName) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        String baseName = modName.replace(".pak", "");
-                        File modFile1 = new File(GAME_PAK_PATH, baseName + ".pak");
-                        File modFile2 = new File(GAME_PAK_PATH, baseName + "_P.pak");
-                        File modFile3 = new File(GAME_PAK_PATH, baseName + "_P.pak.disabled");
-                        File modFile4 = new File(GAME_PAK_PATH, baseName + ".pak.disabled");
-                        
-                        boolean deleted = false;
-                        if (modFile1.exists()) deleted = modFile1.delete();
-                        if (!deleted && modFile2.exists()) deleted = modFile2.delete();
-                        if (!deleted && modFile3.exists()) deleted = modFile3.delete();
-                        if (!deleted && modFile4.exists()) deleted = modFile4.delete();
-                        
-                        // 也尝试匹配 _数字_P 格式
-                        File[] files = new File(GAME_PAK_PATH).listFiles();
-                        if (files != null && !deleted) {
-                            Pattern pattern = Pattern.compile(Pattern.quote(baseName) + "_\\d+_P\\.pak.*");
-                            for (File f : files) {
-                                if (pattern.matcher(f.getName()).matches()) {
-                                    deleted = f.delete();
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        if (deleted) {
-                            Toast.makeText(ModManagerActivity.this, "删除成功: " + modName, Toast.LENGTH_SHORT).show();
-                            refreshModList();
-                        } else {
-                            Toast.makeText(ModManagerActivity.this, "删除失败: " + modName, Toast.LENGTH_SHORT).show();
-                        }
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(ModManagerActivity.this, "删除出错: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void toggleMod(final String modName, final boolean enable) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        File modDir = new File(GAME_PAK_PATH);
-                        if (!modDir.exists()) return;
-                        
-                        String baseName = modName.replace(".pak", "");
-                        File currentFile = null;
-                        String currentFileName = null;
-                        
-                        File[] files = modDir.listFiles();
-                        if (files != null) {
-                            for (File file : files) {
-                                String name = file.getName();
-                                String nameWithoutDisabled = name.replace(".disabled", "");
-                                String base = extractBaseName(nameWithoutDisabled);
-                                if (base.equals(modName)) {
-                                    currentFile = file;
-                                    currentFileName = name;
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        if (currentFile == null) {
-                            Toast.makeText(ModManagerActivity.this, "文件不存在: " + modName, Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        
-                        if (enable) {
-                            // 启用：去掉 .disabled 后缀
-                            if (currentFileName.endsWith(".disabled")) {
-                                String targetName = currentFileName.substring(0, currentFileName.length() - 9);
-                                File targetFile = new File(GAME_PAK_PATH, targetName);
-                                
-                                // 启用前检测作弊
-                                if (isSuspiciousPak(targetFile)) {
-                                    mainWebView.loadUrl("javascript:showCheatBlocked('" + modName + "', '该模组包含卡牌逻辑修改，无法启用')");
-                                    return;
-                                }
-                                
-                                if (currentFile.renameTo(targetFile)) {
-                                    refreshModList();
-                                } else {
-                                    Toast.makeText(ModManagerActivity.this, "启用失败: " + modName, Toast.LENGTH_SHORT).show();
-                                }
-                            }
-                        } else {
-                            // 禁用：加 .disabled 后缀，保留优先级部分
-                            if (!currentFileName.endsWith(".disabled")) {
-                                File targetFile = new File(GAME_PAK_PATH, currentFileName + ".disabled");
-                                if (currentFile.renameTo(targetFile)) {
-                                    refreshModList();
-                                } else {
-                                    Toast.makeText(ModManagerActivity.this, "禁用失败: " + modName, Toast.LENGTH_SHORT).show();
-                                }
-                            }
-                        }
-                        
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                        Toast.makeText(ModManagerActivity.this, "操作出错: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
+            // 旧的「扫游戏 Paks 目录」已经不用了：pak 改由 kmod/paks 统一管理
+            kmodList();
         }
         
         @JavascriptInterface
@@ -1927,98 +1992,22 @@ public void openInBrowser(final String url) {
                 @Override
                 public void run() {
                     try {
-                        List<String> cheats = scanAllPaks();
-                        if (!cheats.isEmpty()) {
-                            JSONArray jsonArray = new JSONArray(cheats);
-                            mainWebView.loadUrl("javascript:showLaunchBlocked(" + jsonArray.toString() + ")");
-                            return;
-                        }
+                        // 已按需求取消启动前拦截：这里不再扫描模组，直接启动。
+                        // 作弊检测只在安装阶段进行。
                         startGame();
                     } catch (Exception e) {
-                        Log.e("AntiCheat", "启动游戏时崩溃", e);
+                        Log.e("ModManager", "启动游戏时崩溃", e);
                         Toast.makeText(ModManagerActivity.this, "错误: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 }
             });
         }
         
-        @JavascriptInterface
-        public void deleteCheats(final String cheatListJson) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        JSONArray jsonArray = new JSONArray(cheatListJson);
-                        final List<String> cheats = new ArrayList<String>();
-                        for (int i = 0; i < jsonArray.length(); i++) {
-                            cheats.add(jsonArray.getString(i));
-                        }
-                        deleteCheatFiles(cheats);
-                        Toast.makeText(ModManagerActivity.this, "已删除" + cheats.size() + "个外挂模组", Toast.LENGTH_SHORT).show();
-                        refreshModList();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void importVideo() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("video/mp4");
-                    startActivityForResult(intent, FILE_SELECT_VIDEO_CODE);
-                    Toast.makeText(ModManagerActivity.this, "请选择视频文件", Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void importAudio() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("audio/mpeg");
-                    startActivityForResult(intent, FILE_SELECT_AUDIO_CODE);
-                    Toast.makeText(ModManagerActivity.this, "请选择音频文件", Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
-        
-        @JavascriptInterface
-        public void setVideoVolume(final float volume) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    currentVolume = volume;
-                    sharedPreferences.edit().putFloat(PREF_VIDEO_VOLUME, volume).apply();
-                    mainWebView.loadUrl("javascript:document.getElementById('bg-video').volume = " + volume);
-                    if (mediaPlayer != null) mediaPlayer.setVolume(volume, volume);
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void setThemePreset(final String themePreset) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    String safeTheme = themePreset;
-                    if (safeTheme == null || safeTheme.trim().isEmpty()) {
-                        safeTheme = "mint";
-                    }
-                    currentThemePreset = safeTheme;
-                    sharedPreferences.edit().putString(PREF_THEME_PRESET, safeTheme).apply();
-                }
-            });
-        }
-
+        /** 整合包预览：用户点「继续安装」 */
+        /** 整合包预览：用户点「取消」 */
+        /** 重命名模组：只改主名，优先级后缀与 .disabled 后缀原样保留 */
+        /** 把当前已启用的模组打包成整合包（zip / xip） */
+        /** 安装警告弹窗里选「删除」：删掉刚刚安装的疑似作弊模组 */
         @JavascriptInterface
         public String readAssetText(String path) {
             try {
@@ -2126,48 +2115,366 @@ public void openInBrowser(final String url) {
             }
         }
         
+        // ==================== kmod 桥接 ====================
+        
         @JavascriptInterface
-        public void getSavedSettings() {
+        public void kmodList() {
+            kmodAsync("kmodOnList", new KmodJob() {
+                @Override public String run() { return kmodStore.scanJson(); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodStatus() {
+            kmodAsync("kmodOnStatus", new KmodJob() {
+                @Override public String run() { return kmodStore.statusJson(); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodToggle(final String id, final boolean enabled) {
+            kmodAsync("kmodOnToggled", new KmodJob() {
+                @Override public String run() { return kmodStore.setEnabled(id, enabled); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodInstall() {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(intent, FILE_SELECT_KMOD_CODE);
+                    Toast.makeText(ModManagerActivity.this, "请选择 .kmod / .zip / .pak / .xip 文件", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodDelete(final String id, final boolean withData) {
+            kmodAsync("kmodOnDeleted", new KmodJob() {
+                @Override public String run() { return kmodStore.delete(id, withData); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodSettings(final String id) {
+            kmodAsync("kmodOnSettings", new KmodJob() {
+                @Override public String run() { return kmodStore.settingsJson(id); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodSaveSettings(final String id, final String valuesJson) {
+            kmodAsync("kmodOnSettingsSaved", new KmodJob() {
+                @Override public String run() { return kmodStore.saveSettings(id, valuesJson); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodLog(final int lines) {
+            kmodAsync("kmodOnLog", new KmodJob() {
+                @Override public String run() { return kmodStore.logText(lines); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodCrash() {
+            kmodAsync("kmodOnCrash", new KmodJob() {
+                @Override public String run() { return kmodStore.crashJson(); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodClearSafe() {
+            kmodAsync("kmodOnSafeCleared", new KmodJob() {
+                @Override public String run() { return kmodStore.clearSafeMode(); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void kmodUnquarantine(final String kind, final String name) {
+            kmodAsync("kmodOnUnquarantined", new KmodJob() {
+                @Override public String run() { return kmodStore.unquarantine(kind, name); }
+            });
+        }
+        
+        @JavascriptInterface
+        public String kmodInfo() {
+            return kmodStore == null ? "{}" : kmodStore.infoJson();
+        }
+        
+        /** 用户点了错误弹窗的叉：这条崩溃记录别再提示了 */
+        @JavascriptInterface
+        public void kmodAckCrash() {
+            kmodAsync("kmodOnCrashAcked", new KmodJob() {
+                @Override public String run() { return kmodStore.ackCrash(); }
+            });
+        }
+        
+        // ==================== pak（kmod/paks） ====================
+        
+        @JavascriptInterface
+        public void setPakEnabled(final String name, final boolean enabled) {
+            kmodAsync("kmodOnPakChanged", new KmodJob() {
+                @Override public String run() { return kmodStore.setPakEnabled(name, enabled); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void setPakOrder(final String orderJson) {
+            kmodAsync("kmodOnPakOrdered", new KmodJob() {
+                @Override public String run() { return kmodStore.setPakOrder(orderJson); }
+            });
+        }
+        
+        @JavascriptInterface
+        public void deletePak(final String name) {
+            kmodAsync("kmodOnPakDeleted", new KmodJob() {
+                @Override public String run() { return kmodStore.deletePak(name); }
+            });
+        }
+
+        /** 深度校验（P1-2）：逐文件 SHA-1 + 索引哈希；大包要读一遍，所以点了才做 */
+        @JavascriptInterface
+        public void kmodVerifyPak(final String name) {
+            kmodAsync("kmodOnVerify", new KmodJob() {
+                @Override public String run() { return kmodStore.verifyPak(name, true); }
+            });
+        }
+
+        /**
+         * 重载（P1-4）。
+         *
+         * <p>kmod 的 {@code reload_mod} 是**游戏进程里**的 Lua API，启动器在
+         * {@code :launcher} 进程，跨进程叫不动。这里不假装能远程点一下，只把
+         * 「现在该去哪儿重载」说清楚。
+         */
+        @JavascriptInterface
+        public void kmodReload(final String id) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    boolean running = isGameProcessAlive();
+                    JSONObject o = new JSONObject();
                     try {
-                        JSONObject settings = new JSONObject();
-                        settings.put("volume", currentVolume);
-                        settings.put("videoPath", currentVideoPath);
-                        settings.put("audioPath", currentAudioPath != null ? currentAudioPath : "");
-                        settings.put("themePreset", currentThemePreset != null ? currentThemePreset : "mint");
-                        mainWebView.loadUrl("javascript:loadSavedSettings(" + settings.toString() + ")");
-                    } catch (Exception e) {
-                        e.printStackTrace();
+                        o.put("ok", true);
+                        o.put("id", id == null ? "" : id);
+                        o.put("running", running);
+                        o.put("message", running
+                                ? "游戏正在跑：到游戏内 设置 → Mods 点「重载」"
+                                : "游戏没在跑：下次进游戏就是新的模组状态");
+                        o.put("hint", "kmod.reload_mod 只在游戏进程里有效，启动器调不到；"
+                                + "kmod 0.4.1 的 Mods 页本身有逐模组 / 全部重载");
+                    } catch (Exception ignored) {
+                        // ignore
                     }
+                    kmodNotify("kmodOnReload", o.toString());
+                }
+            });
+        }
+
+        // ==================== 发现（P1-5）：kmod-index ====================
+
+        @JavascriptInterface
+        public void kmodCatalog(final boolean fresh) {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String json = Catalog.fetch(20000, fresh);
+                    kmodNotify("kmodOnCatalog", json);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void kmodCatalogInstall(final String id, final String version) {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    String result = catalogInstallInternal(id, version);
+                    kmodNotify("kmodOnCatalogInstalled", result);
+                }
+            });
+        }
+
+        // ==================== 端内更新（P0-3） ====================
+
+        @JavascriptInterface
+        public void kmodUpdateStatus() {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject o = RardsUpdater.status(ModManagerActivity.this);
+                    try {
+                        o.put("busy", updateRunning);
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                    kmodNotify("updateOnStatus", o.toString());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void kmodUpdateCheck() {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    notifyUpdate("updateOnProbe",
+                            RardsUpdater.probe(RardsUpdater.OFFICIAL_URL, 20000).toJson());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void kmodUpdateRun() {
+            startUpdateRun();
+        }
+
+        @JavascriptInterface
+        public void kmodUpdateCancel() {
+            RardsUpdater.cancelDownload();
+        }
+
+        @JavascriptInterface
+        public void kmodUpdateClear() {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    RardsUpdater.clearTemp(ModManagerActivity.this);
+                    JSONObject o = RardsUpdater.status(ModManagerActivity.this);
+                    try {
+                        o.put("busy", updateRunning);
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                    kmodNotify("updateOnStatus", o.toString());
+                }
+            });
+        }
+        
+        // ==================== RARDS 自更新（小包） ====================
+
+        @JavascriptInterface
+        public void radsCheck(final boolean manual) {
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject out = radsCheckInternal(20000);
+                    try {
+                        out.put("manual", manual);
+                    } catch (Exception ignored) {
+                        // ignore
+                    }
+                    notifyUpdate("radsOnCheck", out);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void radsUpdate() {
+            startRadsUpdateRun();
+        }
+
+        @JavascriptInterface
+        public void radsCancel() {
+            Catalog.cancel();
+            RardsSelfUpdate.cancel();
+        }
+
+        // ==================== 更新检查（占位，下一步接真东西） ====================
+        
+        @JavascriptInterface
+        public void checkSelfUpdate() {
+            // kmod 是内嵌的上游库：直接读 GitHub 的 latest release（标题里写着 loader 版本）。
+            // RARDS 自己的发布源还没建，SelfUpdate.RARDS_API 空着就老实说查不了。
+            kmodExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject out = new JSONObject();
+                    try {
+                        out.put("ok", true);
+                        out.put("kmod", KmodStore.KMOD_VERSION);
+                        out.put("rards", KmodStore.RARDS_VERSION);
+                        out.put("rardsSource", SelfUpdate.RARDS_API.isEmpty() ? "" : SelfUpdate.RARDS_API);
+
+                        SelfUpdate.Release release = SelfUpdate.queryKmod(12000);
+                        JSONObject kmod = new JSONObject();
+                        kmod.put("ok", release.ok);
+                        if (release.ok) {
+                            kmod.put("tag", release.tag);
+                            kmod.put("title", release.title);
+                            kmod.put("url", release.url);
+                            kmod.put("published", release.published);
+                            kmod.put("latest", release.loader == null ? "" : release.loader);
+                            kmod.put("hasNew", release.loader != null
+                                    && KmodStore.compareVersion(release.loader,
+                                    KmodStore.KMOD_VERSION) > 0);
+                            if (release.notes != null) kmod.put("notes", release.notes);
+                        } else {
+                            kmod.put("error", release.error);
+                        }
+                        out.put("kmodRelease", kmod);
+
+                        // RARDS 自己那一半（P2-3）：发布源在 RardsBuild.RELEASE_API，
+                        // 没配仓库时 queryRards 只回「没有发布源」。
+                        SelfUpdate.Release rards = SelfUpdate.queryRards(12000);
+                        JSONObject rardsJson = new JSONObject();
+                        rardsJson.put("ok", rards.ok);
+                        if (rards.ok) {
+                            rardsJson.put("tag", rards.tag);
+                            rardsJson.put("title", rards.title);
+                            rardsJson.put("url", rards.url);
+                            rardsJson.put("published", rards.published);
+                            rardsJson.put("latest", rards.version == null ? "" : rards.version);
+                            rardsJson.put("hasNew", rards.version != null
+                                    && KmodStore.compareVersion(rards.version, KmodStore.RARDS_VERSION) > 0);
+                            if (rards.notes != null) rardsJson.put("notes", rards.notes);
+                        } else {
+                            rardsJson.put("error", rards.error);
+                        }
+                        out.put("rardsRelease", rardsJson);
+                    } catch (Throwable t) {
+                        try {
+                            out.put("ok", false);
+                            out.put("error", String.valueOf(t.getMessage() == null ? t : t.getMessage()));
+                        } catch (Exception ignored) { }
+                    }
+                    kmodNotify("selfUpdateResult", out.toString());
                 }
             });
         }
         
         private void startGame() {
             try {
-                Intent intent = new Intent();
-                intent.setClassName(GAME_PACKAGE, GAME_ACTIVITY);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                // 包名运行时获取，不再硬编码
+                String targetPackage = resolvePackageName();
+                if (targetPackage.length() == 0) {
+                    Toast.makeText(ModManagerActivity.this, "无法获取包名，启动失败", Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                // P0-1：不直接起游戏的 SplashActivity，而是先走主进程里的 BootstrapActivity。
+                // 它在游戏进程里把 kmod 装好再起游戏，启动器留在 :launcher 进程看门。
+                // 这里**不能 finish()**：启动器 activity 要留在 back stack 里，
+                // 游戏崩了系统才有东西可切回来（以前 finish() 掉，所以只能回桌面）。
+                gameSessionActive = true;
+                gameSessionStartedAt = System.currentTimeMillis();
+                Intent intent = new Intent(ModManagerActivity.this, BootstrapActivity.class);
+                intent.putExtra(BootstrapActivity.EXTRA_TARGET_PACKAGE, targetPackage);
+                intent.putExtra(BootstrapActivity.EXTRA_SESSION, gameSessionStartedAt);
                 startActivity(intent);
-                finish();
+                startGameWatchdog();
+                debugLogInternal("进入游戏（启动器留在 :launcher 进程，游戏进程崩了就切回来）");
             } catch (Exception e) {
+                gameSessionActive = false;
+                stopGameWatchdog();
                 Toast.makeText(ModManagerActivity.this, "启动游戏失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         }
     }
     
-    private static class ModInfo {
-        String name;
-        String size;
-        boolean enabled;
-        int priority;
-        ModInfo(String name, String size, boolean enabled, int priority) {
-            this.name = name;
-            this.size = size;
-            this.enabled = enabled;
-            this.priority = priority;
-        }
-    }
 }

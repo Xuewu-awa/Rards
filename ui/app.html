@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#08070f">
+<title>RARDS</title>
+<!--
+  RARDS · NIKO OS
+  这个文件由 tools/build-ui.py 生成（ui/app.html + ui/style.css + ui/app.js）。
+  改界面请改 ui/ 下的三个源文件，然后重新生成；直接改这里会在下次生成时被覆盖。
+-->
+<style>
+/*__INLINE_CSS__*/
+</style>
+</head>
+<body>
+
+<!-- ============================================================ 图标（手画，24 网格，1.6 线宽） -->
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-sun" viewBox="0 0 16 16">
+    <path fill="currentColor" stroke="none" d="M6 5h4v1H6zM5 6h6v4H5zM6 10h4v1H6zM7 1h2v3H7zM7 12h2v3H7zM1 7h3v2H1zM12 7h3v2h-3zM3 3h2v2H3zM11 3h2v2h-2zM3 11h2v2H3zM11 11h2v2h-2z"/>
+  </symbol>
+  <symbol id="i-lamp" viewBox="0 0 24 24">
+    <path d="M9 5.4a3 3 0 0 1 6 0"/>
+    <path d="M7.6 5.4h8.8l1.2 3.1v8.4l-1.2 3.1H7.6l-1.2-3.1V8.5z"/>
+    <path d="M12 10.2c1.6 1.1 2.3 2.2 2.3 3.4a2.3 2.3 0 0 1-4.6 0c0-1.2.7-2.3 2.3-3.4Z"/>
+    <path d="M10.2 19.9h3.6"/>
+  </symbol>
+  <symbol id="i-cards" viewBox="0 0 24 24">
+    <rect x="3.2" y="7.6" width="11.6" height="13.2" rx="1"/>
+    <path d="M6.8 7.6V4.9a1 1 0 0 1 1-1h11.2a1 1 0 0 1 1 1v11.2a1 1 0 0 1-1 1h-2.6"/>
+    <path d="M6.4 12h5.2M6.4 15.4h3.4"/>
+  </symbol>
+  <symbol id="i-book" viewBox="0 0 24 24">
+    <path d="M12 6.6C10.3 4.9 7.6 4.3 3.6 4.9v13.6c4-.6 6.7 0 8.4 1.7 1.7-1.7 4.4-2.3 8.4-1.7V4.9c-4-.6-6.7 0-8.4 1.7Z"/>
+    <path d="M12 6.6v13.6M6.4 8.9h2.8M6.4 12.1h2.2"/>
+  </symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24">
+    <path d="M3.6 8.4h16.8M3.6 15.6h16.8"/>
+    <circle cx="9" cy="8.4" r="2.1"/>
+    <circle cx="15.6" cy="15.6" r="2.1"/>
+  </symbol>
+  <symbol id="i-play" viewBox="0 0 24 24">
+    <path d="M8.4 4.9v14.2L19.6 12z" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4.6v14.8M4.6 12h14.8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3.8v10.4M7.8 10l4.2 4.2 4.2-4.2M4.6 20.2h14.8"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20.2V9.8M7.8 14l4.2-4.2 4.2 4.2M4.6 3.8h14.8"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24">
+    <path d="M19.6 12a7.6 7.6 0 1 1-2.4-5.5"/>
+    <path d="M19.9 3.9v4.4h-4.4"/>
+  </symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 8.4l6 5.2 6-5.2M6 14l6 5.2 6-5.2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.4 4.8l7.2 7.2-7.2 7.2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24">
+    <path d="M4.4 6.9h15.2M9.2 6.9V4.4h5.6v2.5M6.6 6.9l1 13.1h8.8l1-13.1"/>
+    <path d="M10.2 10.6v5.6M13.8 10.6v5.6"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.8 12.6l4.7 4.7L19.4 7"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24">
+    <path d="M12 3.4 21 20.2H3z"/><path d="M12 9.4v5.1M12 17.3v.2"/>
+  </symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24">
+    <path d="M12 3.2 20 5.8v6.1c0 4.9-3.4 7.6-8 9.1-4.6-1.5-8-4.2-8-9.1V5.8z"/>
+    <path d="M8.6 12.1l2.4 2.4 4.5-4.7"/>
+  </symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24">
+    <path d="M12 21s6.2-5.4 6.2-10.2A6.2 6.2 0 0 0 5.8 10.8C5.8 15.6 12 21 12 21Z"/>
+    <circle cx="12" cy="10.6" r="2.2"/>
+  </symbol>
+  <symbol id="i-info" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="8.8"/><path d="M12 10.8v5.6M12 7.6v.2"/>
+  </symbol>
+  <symbol id="i-sort-up" viewBox="0 0 24 24"><path d="M12 19.4V5.2M6.6 10.6 12 5.2l5.4 5.4"/></symbol>
+  <symbol id="i-sort-down" viewBox="0 0 24 24"><path d="M12 4.6v14.2M6.6 13.4 12 18.8l5.4-5.4"/></symbol>
+</svg>
+
+<div class="os" id="os" data-tab="home">
+
+  <!-- 背景 -->
+  <div class="sky" aria-hidden="true">
+    <div class="glow"></div>
+    <div class="stars" id="stars"></div>
+    <div class="grain"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <!-- 顶栏 -->
+  <header class="rail">
+    <button class="brand" id="brand" aria-label="RARDS">
+      <svg class="ic sun"><use href="#i-sun"/></svg>
+      <span class="brand-txt">
+        <b><span class="pix" data-pix="RARDS" data-pix-scale="2" aria-label="RARDS"></span></b>
+        <i><span class="pix" data-pix="NIKO OS"></span> · 提灯</i>
+      </span>
+    </button>
+    <div class="rail-r">
+      <time class="clock" id="clock">--:--</time>
+    </div>
+  </header>
+
+  <main class="stage">
+
+    <!-- ======================================================== 首页 -->
+    <section class="page on" id="page-home">
+      <div class="hero">
+        <img class="hero-img" src="niko/scene-home.jpg" alt="">
+        <div class="hero-tint"></div>
+      </div>
+
+      <div class="page-in">
+        <div class="home-body">
+
+          <button class="launch" id="launchBtn">
+            <span class="launch-ico"><svg class="ic"><use href="#i-play"/></svg></span>
+            <span class="launch-txt"><b>进入游戏</b></span>
+            <span class="launch-go"><svg class="ic"><use href="#i-chev"/></svg></span>
+          </button>
+
+          <div class="quick">
+            <button data-go="mods">
+              <svg class="ic"><use href="#i-cards"/></svg>
+              <b>模组</b>
+            </button>
+            <button data-go="logs">
+              <svg class="ic"><use href="#i-book"/></svg>
+              <b>日志</b>
+            </button>
+            <button id="quickInstall">
+              <svg class="ic"><use href="#i-down"/></svg>
+              <b>安装</b>
+            </button>
+            <button id="quickExport">
+              <svg class="ic"><use href="#i-up"/></svg>
+              <b>导出</b>
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 模组 -->
+    <section class="page" id="page-mods">
+      <div class="scene scene-mods" aria-hidden="true"><img src="niko/scene-mods.jpg" alt=""></div>
+      <div class="page-in">
+        <header class="page-head">
+          <span class="ph-num" data-pix="02" data-pix-scale="8" aria-hidden="true"></span>
+          <h1 class="page-title">模组<sup id="modsCount">0</sup></h1>
+        </header>
+
+        <div class="filters" id="filters">
+          <button class="f on" data-f="all">全部<i id="nAll">0</i></button>
+          <button class="f" data-f="on">亮着<i id="nOn">0</i></button>
+          <button class="f" data-f="off">熄了<i id="nOff">0</i></button>
+          <button class="f" data-f="lua">脚本</button>
+          <button class="f" data-f="cpp">原生</button>
+          <button class="f" data-f="pak">PAK</button>
+        </div>
+
+        <div class="mods-tools">
+          <button class="tool" id="modsDiscover">
+            <svg class="ic"><use href="#i-down"/></svg>
+            <b>发现新模组</b>
+            <span>kmod 官方索引</span>
+          </button>
+        </div>
+
+        <div class="mods" id="modList"></div>
+        <div class="page-pad"></div>
+      </div>
+      <button class="fab" id="modsInstall" aria-label="安装模组">
+        <svg class="ic"><use href="#i-plus"/></svg><span>安装</span>
+      </button>
+    </section>
+
+    <!-- ======================================================== 模组详情（P2-1：独立一页） -->
+    <section class="page" id="page-detail">
+      <div class="page-in">
+        <header class="page-head sub">
+          <button class="back" data-go="mods" aria-label="返回">
+            <svg class="ic"><use href="#i-chev"/></svg>
+          </button>
+          <div class="sub-t">
+            <span class="ph-k" data-pix="MODULE"></span>
+            <h1 class="page-title" id="detailTitle">模组</h1>
+          </div>
+          <span class="det-kind" id="detailKind">LUA</span>
+        </header>
+        <div class="detail-body" id="detailBody"></div>
+        <div class="page-pad"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 发现（P1-5：kmod-index） -->
+    <section class="page" id="page-discover">
+      <div class="page-in">
+        <header class="page-head sub">
+          <button class="back" data-go="mods" aria-label="返回">
+            <svg class="ic"><use href="#i-chev"/></svg>
+          </button>
+          <div class="sub-t">
+            <span class="ph-k" data-pix="DISCOVER"></span>
+            <h1 class="page-title">发现</h1>
+          </div>
+          <button class="icon-btn" id="discoverRefresh" aria-label="重新拉索引">
+            <svg class="ic"><use href="#i-refresh"/></svg>
+          </button>
+        </header>
+        <div class="disc-bar">
+          <input class="disc-input" id="discoverSearch" type="search" placeholder="搜名字 / 作者 / 说明" autocomplete="off">
+        </div>
+        <p class="disc-state" id="discoverState">点右上刷新，从 kmod 的模组索引里拉一份列表。</p>
+        <div class="mods" id="discoverList"></div>
+        <div class="page-pad"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 更新（RARDS 小包 + 游戏整包） -->
+    <section class="page" id="page-update">
+      <div class="page-in">
+        <header class="page-head sub">
+          <button class="back" data-go="settings" aria-label="返回">
+            <svg class="ic"><use href="#i-chev"/></svg>
+          </button>
+          <div class="sub-t">
+            <span class="ph-k" data-pix="UPDATE"></span>
+            <h1 class="page-title">更新</h1>
+          </div>
+        </header>
+
+        <!-- RARDS 本体：只换我们自己的几 MB 文件，重签成新安装包 -->
+        <section class="plate up-plate" id="radsPlate">
+          <header class="plate-h"><span class="ph-k" data-pix="RARDS"></span><b>RARDS 本体</b>
+            <span class="ph-r" id="radsState">还没查</span>
+          </header>
+          <div class="rows">
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
+              <span class="row-t"><b>本版</b></span>
+              <span class="row-v" id="radsLocal">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-down"/></svg></span>
+              <span class="row-t"><b>发布源最新</b></span>
+              <span class="row-v" id="radsRemote">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-pin"/></svg></span>
+              <span class="row-t"><b>小包</b></span>
+              <span class="row-v" id="radsPkg">—</span>
+            </div>
+          </div>
+          <div class="up-track"><i id="radsBar"></i></div>
+          <p class="up-detail" id="radsDetail">只下几 MB 的差量包：换掉已装包里的 dex / 界面 / 资源，再重签安装。游戏数据一个字节都不动。</p>
+          <div class="acts">
+            <button class="btn sm" id="radsCheck"><svg class="ic"><use href="#i-refresh"/></svg>检查</button>
+            <button class="btn sm amber" id="radsRun"><svg class="ic"><use href="#i-down"/></svg><span id="radsRunTxt">更新 RARDS</span></button>
+            <button class="btn sm" id="radsStop">取消</button>
+          </div>
+          <pre class="uplog" id="radsLog"></pre>
+        </section>
+
+        <!-- 游戏本体：官方出新包，下整包 + 注入 -->
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="OFFICIAL"></span><b>游戏包（KARDS）</b>
+            <span class="ph-r" id="updKeyState">—</span>
+          </header>
+          <div class="rows">
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
+              <span class="row-t"><b>本机底包</b></span>
+              <span class="row-v" id="updLocal">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-down"/></svg></span>
+              <span class="row-t"><b>官方最新</b></span>
+              <span class="row-v" id="updRemote">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-pin"/></svg></span>
+              <span class="row-t"><b>剩余空间</b></span>
+              <span class="row-v" id="updFree">—</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="plate up-plate">
+          <header class="plate-h"><span class="ph-k" data-pix="PIPELINE"></span><b>端内注入</b>
+            <span class="ph-r" id="updPhase">还没开始</span>
+          </header>
+          <div class="up-track"><i id="updBar"></i></div>
+          <p class="up-detail" id="updDetail">官方包 → 改清单 → 换名字 / 图标 → 重签 → 安装。全程不用电脑。</p>
+          <div class="acts">
+            <button class="btn sm" id="updCheck"><svg class="ic"><use href="#i-refresh"/></svg>检查</button>
+            <button class="btn sm amber" id="updStart"><svg class="ic"><use href="#i-down"/></svg>下载并注入</button>
+            <button class="btn sm" id="updCancel">取消</button>
+            <button class="btn sm danger" id="updClean"><svg class="ic"><use href="#i-trash"/></svg>清临时文件</button>
+          </div>
+          <pre class="uplog" id="updLog"></pre>
+        </section>
+
+        <section class="plate" id="updNotes">
+          <header class="plate-h"><span class="ph-k" data-pix="NOTES"></span><b>两种更新，别搞混</b></header>
+          <div class="rows">
+            <div class="note-li"><b>RARDS 本体</b>：从 GitHub release 下几 MB 小包，换掉 dex / 界面 / 资源 / 清单，重签成新安装包 —— 游戏数据一个字节不动，随时能更</div>
+            <div class="note-li"><b>游戏包</b>：官方强制更新时用。下整包（约 1.2 GB，可续传）→ 注入 → 重签 → 覆盖安装</div>
+            <div class="note-li">两条路都是同一把 testkey 签名，装完重开就是新版；模组和 pak 在 <i>Android/media/&lt;包名&gt;/kmod/</i>，不会丢</div>
+            <div class="note-li">中途失败只删临时文件，原来的包一个字节都不改</div>
+          </div>
+        </section>
+        <div class="page-pad"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 更新日志（P2-3） -->
+    <section class="page" id="page-changelog">
+      <div class="page-in">
+        <header class="page-head sub">
+          <button class="back" data-go="settings" aria-label="返回">
+            <svg class="ic"><use href="#i-chev"/></svg>
+          </button>
+          <div class="sub-t">
+            <span class="ph-k" data-pix="CHANGELOG"></span>
+            <h1 class="page-title">更新日志</h1>
+          </div>
+        </header>
+        <div class="clog" id="changelogList"></div>
+        <div class="page-pad"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 日志 -->
+    <section class="page" id="page-logs">
+      <div class="scene scene-logs" aria-hidden="true"><img src="niko/scene-logs.jpg" alt=""></div>
+      <div class="page-in">
+        <header class="page-head">
+          <span class="ph-num" data-pix="03" data-pix-scale="8" aria-hidden="true"></span>
+          <h1 class="page-title">日志</h1>
+        </header>
+
+        <div class="status-line" id="statusLine">
+          <span class="st ok"><i class="d"></i>阶段 <b id="stPhase">—</b></span>
+          <span class="st"><i class="d"></i>异常 <b id="stCrash">0</b> 次</span>
+          <span class="st"><i class="d"></i>安全模式 <b id="stSafe">—</b></span>
+          <span class="st"><i class="d"></i>隔离 <b id="stQuar">—</b></span>
+        </div>
+
+        <div id="crashBox"></div>
+
+        <section class="plate term">
+          <header class="term-h">
+            <i class="rec"></i><span class="pix" data-pix="KMOD.LOG"></span>
+            <span class="term-n" id="logCount">—</span>
+            <div class="term-acts">
+              <button class="icon-btn" id="logRefresh" aria-label="刷新日志">
+                <svg class="ic"><use href="#i-refresh"/></svg>
+              </button>
+              <button class="icon-btn" id="logFull" aria-label="读更多">
+                <svg class="ic"><use href="#i-more"/></svg>
+              </button>
+              <button class="icon-btn amber" id="logExport" aria-label="导出日志">
+                <svg class="ic"><use href="#i-up"/></svg>
+              </button>
+            </div>
+          </header>
+          <pre class="logbox" id="logBox">还没有读到日志。</pre>
+        </section>
+
+        <section class="plate">
+          <header class="plate-h">
+            <span class="ph-k" data-pix="STATE"></span><b>运行状态</b>
+            <span class="ph-r" id="stateHint">kmod</span>
+          </header>
+          <div class="rows" id="statusRows"></div>
+        </section>
+
+        <div class="page-pad"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================== 设置 -->
+    <section class="page" id="page-settings">
+      <div class="page-in">
+        <header class="page-head">
+          <span class="ph-num" data-pix="04" data-pix-scale="8" aria-hidden="true"></span>
+          <h1 class="page-title">设置</h1>
+        </header>
+
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="UPDATE"></span><b>更新</b></header>
+          <div class="rows">
+            <button class="row" id="setCheckGame">
+              <span class="row-i"><svg class="ic"><use href="#i-down"/></svg></span>
+              <span class="row-t"><b>检查更新</b><i>RARDS 小包 · 游戏整包</i></span>
+              <span class="row-v" id="gameVersion">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+            <button class="row" id="setCheckKmod">
+              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
+              <span class="row-t"><b>kmod 加载器</b><i>内嵌的加载器查上游新版</i></span>
+              <span class="row-v" id="kmodVersion">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="LOADER"></span><b>加载器</b></header>
+          <div class="rows">
+            <button class="row" id="setSafe">
+              <span class="row-i"><svg class="ic"><use href="#i-shield"/></svg></span>
+              <span class="row-t"><b>安全模式</b></span>
+              <span class="row-v" id="safeState">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+            <button class="row" id="setQuarantine">
+              <span class="row-i"><svg class="ic"><use href="#i-warn"/></svg></span>
+              <span class="row-t"><b>隔离记录</b></span>
+              <span class="row-v" id="quarantState">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-pin"/></svg></span>
+              <span class="row-t"><b>模组目录</b><i class="path" id="modsPath">—</i></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="paper quote-card" id="typewriterBox" role="button" tabindex="0" aria-label="换一句空响">
+          <span class="paper-k"><span class="pix" data-pix="SILENCE"></span> / 空响</span>
+          <div class="quote-text" id="typewriterText">樱时 · 五序 我们于此相遇</div>
+          <span class="quote-hint">点一下，换一句</span>
+        </section>
+
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="DATA"></span><b>数据</b></header>
+          <div class="rows">
+            <button class="row" id="setExportLog">
+              <span class="row-i"><svg class="ic"><use href="#i-up"/></svg></span>
+              <span class="row-t"><b>导出日志</b></span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="ABOUT"></span><b>关于</b></header>
+          <div class="rows">
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-sun"/></svg></span>
+              <span class="row-t"><b>RARDS</b></span>
+              <span class="row-v" id="aboutVer">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-info"/></svg></span>
+              <span class="row-t"><b>kmod loader</b></span>
+              <span class="row-v" id="aboutKmod">—</span>
+            </div>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
+              <span class="row-t"><b>游戏</b></span>
+              <span class="row-v" id="aboutGame">—</span>
+            </div>
+            <button class="row" id="setChangelog">
+              <span class="row-i"><svg class="ic"><use href="#i-book"/></svg></span>
+              <span class="row-t"><b>更新日志</b></span>
+              <span class="row-v">V0.6</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+        </section>
+
+        <div class="foot">
+          <svg class="ic sun"><use href="#i-sun"/></svg>
+          <p>非官方启动器 · 与 KARDS 官方无关<br>插画版权归原作者 · 仅作个人主题使用</p>
+        </div>
+        <div class="page-pad"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底栏 -->
+  <nav class="dock" id="dock" aria-label="窗口">
+    <svg class="brim" viewBox="0 0 420 12" preserveAspectRatio="none" aria-hidden="true">
+      <path class="fill" d="M0 12V5.6C58 1.2 104 9.8 168 6.8c62-2.9 118 3.1 252-1.5V12Z"/>
+      <path class="line" d="M0 5.6C58 1.2 104 9.8 168 6.8c62-2.9 118 3.1 252-1.5"/>
+    </svg>
+    <button class="tab on" data-tab="home">
+      <svg class="ic"><use href="#i-lamp"/></svg><span>首页</span>
+    </button>
+    <button class="tab" data-tab="mods">
+      <svg class="ic"><use href="#i-cards"/></svg><span>模组</span>
+    </button>
+    <button class="tab" data-tab="logs">
+      <svg class="ic"><use href="#i-book"/></svg><span>日志</span>
+    </button>
+    <button class="tab" data-tab="settings">
+      <svg class="ic"><use href="#i-sliders"/></svg><span>设置</span>
+    </button>
+  </nav>
+</div>
+
+<!-- ============================================================ 开屏 -->
+<div class="welcome" id="welcome">
+  <div class="wc-bg"><img src="niko/scene-welcome.jpg" alt=""></div>
+  <div class="wc-veil"></div>
+  <div class="wc-inner">
+    <div class="wc-mid">
+      <svg class="ic wc-sun"><use href="#i-sun"/></svg>
+      <h1 class="wc-title"><span class="pix" data-pix="RARDS" data-pix-scale="4" aria-label="RARDS"></span></h1>
+    </div>
+
+    <div class="wc-legal paper">
+      <img class="wc-pet" src="niko/pet.png" alt="">
+      <span class="paper-k"><span class="pix" data-pix="DISCLAIMER"></span></span>
+      <h2 class="wc-legal-t">免责声明</h2>
+      <p class="wc-legal-p">本工具仅供学习交流使用。用户自行承担使用模组的一切风险，包括但不限于游戏封禁、数据丢失等。请勿将本工具用于任何违规用途。</p>
+      <p class="wc-legal-p">游戏著作权归 1939 工作室所有。</p>
+      <button class="wc-ok" id="welcomeOk">
+        <svg class="ic"><use href="#i-lamp"/></svg>我已阅读并同意
+      </button>
+      <div class="wc-foot">
+        <span>RARDS v<span id="wcFootVer">—</span></span>
+        <span>KMOD <span id="wcKmod">—</span></span>
+        <span>GAME <span id="wcGame">—</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ 崩溃 / 错误打印单 -->
+<div class="modal" id="errorModal" role="dialog" aria-modal="true" aria-labelledby="errTitle">
+  <div class="print paper">
+    <div class="print-head">
+      <span class="stamp" id="errStamp">ERROR</span>
+      <div class="txt">
+        <h2 id="errTitle">出错了</h2>
+        <p class="print-sub" id="errSub"></p>
+      </div>
+      <button class="print-x" id="errClose" aria-label="关闭">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <pre class="print-log" id="errLog"></pre>
+    <p class="print-hint" id="errHint"></p>
+    <div class="print-acts" id="errActions"></div>
+    <div class="print-foot">
+      <span class="barcode" aria-hidden="true"></span>
+      <span><span class="pix" data-pix="RARDS / CRASH REPORT"></span></span>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ RARDS 新版弹窗（自动检查发现新版时弹） -->
+<div class="modal" id="radsModal" role="dialog" aria-modal="true" aria-labelledby="radsModalTitle">
+  <div class="print paper">
+    <div class="print-head">
+      <span class="stamp">RARDS</span>
+      <div class="txt">
+        <h2 id="radsModalTitle">有新版本</h2>
+        <p class="print-sub" id="radsModalSub"></p>
+      </div>
+      <button class="print-x" id="radsModalX" aria-label="关闭">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <pre class="print-log" id="radsModalNotes"></pre>
+    <p class="print-hint" id="radsModalHint">小包只换 RARDS 自己的文件（几 MB），游戏数据一个字节都不动；装完重开就是新版。</p>
+    <div class="print-acts" id="radsModalActs">
+      <button class="pbtn" data-rads="page">下载页</button>
+      <button class="pbtn" data-rads="later">稍后</button>
+      <button class="pbtn solid" data-rads="now">现在更新</button>
+    </div>
+    <div class="print-foot">
+      <span class="barcode" aria-hidden="true"></span>
+      <span><span class="pix" data-pix="RARDS / UPDATE"></span></span>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ 设置项抽屉 -->
+<div class="sheet" id="sheet">
+  <div class="sheet-w paper">
+    <div class="sheet-bar">
+      <span class="paper-k"><span class="pix" data-pix="SETTINGS"></span></span>
+      <b id="sheetTitle">设置项</b>
+      <button class="x" data-close="1" aria-label="关闭">
+        <svg class="ic"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="sheetCard"></div>
+  </div>
+</div>
+
+<!-- 调试面板（长按左上角 logo） -->
+<div class="dbg" id="dbgPanel">
+  <div class="dbg-bar"><span>DEBUG / 长按</span><span class="cl" id="dbgClose">×</span></div>
+  <div class="dbg-body" id="dbgBody"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="boot" id="boot">
+  <div class="boot-in">
+    <svg class="ic sun"><use href="#i-sun"/></svg>
+    <div class="boot-t"><span class="pix" data-pix="RARDS" data-pix-scale="3"></span></div>
+    <div class="boot-line"></div>
+  </div>
+</div>
+
+<script>
+/*__INLINE_JS__*/
+</script>
+</body>
+</html>

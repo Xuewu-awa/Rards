@@ -1,0 +1,10 @@
+{
+  "format": 2,
+  "platform": ["Android"],
+  "id": "hello_rads",
+  "name": "RARDS 冒烟测试",
+  "version": "0.0.1",
+  "author": "RARDS",
+  "description": "只往 kmod.log 里写几行，用来确认 loader 已经在游戏进程里跑起来了。",
+  "depends": ["kmod>=0.3.0"]
+}

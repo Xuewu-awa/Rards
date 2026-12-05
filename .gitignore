@@ -1,0 +1,31 @@
+# 构建产物与临时文件
+build/
+out/
+temp/
+*.apk
+*.apk.1
+*.pak
+*.zip
+*.dex
+
+# 大文件 / 参考包，不进仓库
+kards.apk
+RARDS_*.apk*
+main.zip
+.manager_old.html
+1.css
+
+# 旧包带过来的大资源：出包要用，但不进仓库（缺了用 -SkipLegacy 出包）
+assets/video.mp4
+
+# 原始素材（只提交处理好的 assets/niko）
+niko/
+
+# 预览用的临时副本
+assets/_preview.html
+assets/_frame.html
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+*.log

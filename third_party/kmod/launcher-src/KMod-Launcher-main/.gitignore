@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/schemas/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/app/tauri.properties
+src-tauri/gen/android/app/src/main/jniLibs/
+*.log
+.DS_Store
+src-tauri/icons/source.png
+out/
+release.keystore
+release-key.txt

@@ -1,0 +1,60 @@
+[
+  {
+    "version": "0.6.1",
+    "date": "2026-12-05",
+    "title": "RARDS 自己也能端内更新了：小包换文件",
+    "items": [
+      "RARDS 自更新（P0-5）：只下几 MB 小包（payload.json + RARDS-payload-x.y.z.zip），换掉已装包里我们自己的 dex / 界面 / 资源 / 清单，再用同一把 testkey 重签安装；游戏数据一个字节都不动",
+      "只检测不偷装：启动后 12 小时一次静默检查，有新版弹「RARDS x.y.z 可用」，点过「稍后」的那版不再弹",
+      "更新页拆成两块：RARDS 本体（小包）/ 游戏包（整包注入），两条路互不影响",
+      "发布源接上 Xuewu-awa/Rards；make-payload.py 出小包，release.ps1 一次发 APK + 小包 + 校验值",
+      "修掉 RARDS_VERSION 一直停在 0.5.0 的问题（界面上显示的版本号）"
+    ]
+  },
+  {
+    "version": "0.6.0",
+    "date": "2026-12-05",
+    "title": "PLAN 收尾：端内更新、发现页、详情页",
+    "items": [
+      "端内更新（P0-3）：手机上下官方包 → 改清单 → 换名字 / 图标 → 重签 → 交给系统安装器，全程不用电脑；断点续传、空间检查、失败只删临时文件",
+      "发现页（P1-5）：接 kmod 官方索引 kmod-index，按 sha256 校验后安装 / 更新",
+      "模组详情独立成页（P2-1）；pak 冲突下钻（P1-1）与逐文件深度校验（P1-2）",
+      ".kmod 里带的 pak 会显示「包含 N 个 pak」，并提示更新会覆盖（P1-3）",
+      "平板 / 横屏两栏布局（P2-2），启动器不再锁竖屏",
+      "更新日志进界面（P2-3）；RARDS 自己的发布源接上 RardsBuild.RELEASE_API",
+      "清死代码（C-1）：14 个没人调的 JS 桥、旧 Paks 目录扫描、作弊扫描、旧导出流程全部删除（约 2500 行）"
+    ]
+  },
+  {
+    "version": "0.5.0",
+    "date": "2026-12-05",
+    "title": "官方底包 + 拆进程 + 竖屏 Niko OS",
+    "items": [
+      "底包从渠道包换成官方 kards.apk（1.61.27596），出包走 tools/inject.py → tools/make-apk.ps1",
+      "启动器和游戏拆进程（:launcher / 主进程）：游戏闪退 1 秒内回到启动器，WebView 状态不丢",
+      "「打开方式」「分享到 RARDS」补齐 VIEW ×2 + SEND（无类型 intent 也能命中）",
+      "图标换成戴帽子的蓝 Niko；应用名在 resources.arsc 里换成 RARDS（arsc 不动布局）",
+      "强调色灯黄 → 月光青；设置页空响误重打、开关换位、原文件名、pak 换序全部修好"
+    ]
+  },
+  {
+    "version": "0.4.2",
+    "date": "2026-12-04",
+    "title": "外部打开 + 收集齐文件类型",
+    "items": [
+      "外部打开认 .kmod / .zip / .pak / .xip，后缀不可靠时按内容认",
+      "整合包（.xip）解出来逐个装进 kmod/paks，并追加 pak-order.txt",
+      "装载页支持进度；装完自动收起并刷新列表"
+    ]
+  },
+  {
+    "version": "0.4.1",
+    "date": "2026-12-03",
+    "title": "内嵌 kmod 0.4.1",
+    "items": [
+      "kmod 0.4.1 由 BootstrapActivity 在游戏进程里加载（SplashActivity 之前）",
+      "模组 / pak / 状态 / 日志 / 崩溃记录统一放到 Android/media/<包名>/kmod/",
+      "崩溃归因、隔离、安全模式、导出日志；点叉才清记录"
+    ]
+  }
+]
