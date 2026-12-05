@@ -179,11 +179,14 @@ RARDS-payload-<版本>.zip        几 MB，payload.json（内嵌，无 zip 段�
   APK 1.23 GB 上传实测 **2.49 MB/s、493 秒**。
 - 发布后跑 `tools/javatest/LiveCheck.java` 用**端上同一份代码**验一遍线上包（15 条断言，
   含「下小包 → 换文件 → 重签 → 和整包逐条目一致」），见 §2 的收尾命令。
-- **0.6.2 出包记录（2026-12-06，还没发）**：`out/RARDS-0.6.2.apk` 1228.9 MB，
-  SHA-256 `71dabe0e…1c2dcc`；小包 `out/payload/RARDS-payload-0.6.2.zip` **532.1 KB**（4 个文件：
-  `classes2.dex` / `assets/manager.html` / `assets/changelog.json` / `assets/text`）。
-  桌面端到端：0.6.1 + 小包 → 产物与整包 0.6.2 **逐条目一致**，7.9 秒；
-  出包 + 小包 → `apksigner verify`（v3）通过、`zipalign -c -p 4` 通过。
+- **0.6.2 已发（2026-12-06）**：<https://github.com/Xuewu-awa/Rards/releases/tag/v0.6.2>
+  （四个资产：`RARDS-0.6.2.apk` 1228.9 MB / `RARDS-payload-0.6.2.zip` 532.1 KB / `payload.json` /
+  `SHA256SUMS.txt`；`releases/latest` 未登录可读，四个资产的 digest 与本地一致）。
+  出包记录：APK SHA-256 `71dabe0e…1c2dcc`；桌面端到端 0.6.1 + 小包 → 产物与整包 **逐条目一致**，
+  7.9 秒；`LiveCheck` 打线上包 **15/15**。
+  发布时这台机器的代理（`127.0.0.1:7877`）对 `github.com` / `uploads.github.com` 的 TLS 时通时断：
+  **API 和上传直接走（不走代理）反而稳**，1.23 GB 实测 **4.57 MB/s、269 秒**；
+  `publish-release.ps1` 的 API 调用已带重试（`Api` / `FindRelease`，8 次），curl 上传带 `--retry 5`。
 
 ---
 

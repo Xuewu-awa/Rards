@@ -442,14 +442,17 @@ java -cp "temp\paytest;build\javac;<apksigner.jar>" com.xuewu.xards.PayloadTest 
 `compare-same-bytes` 全绿，`apksigner verify` 通过（v3）。
 手机上还要多过一关：`PackageInstaller` 的签名 / versionCode 检查（真机那几条在上面）。
 
-线上 release 也验过（v0.6.1 发布时 `LiveCheck` 15 条断言全 PASS；发新版把 `--base` / `--compare`
-换成新版本再跑一遍）：
+线上 release 也验过（v0.6.1 发布时 15 条全 PASS；v0.6.2 发布后同样是 **15/15**）：
 
 ```powershell
 javac -encoding UTF-8 -nowarn -cp "build\javac;<apksigner.jar>;<android.jar>" -d temp\live tools\javatest\LiveCheck.java
 java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.LiveCheck `
-  --base out/RARDS-0.6.2.apk --compare out/RARDS-0.6.2.apk
+  --base out/RARDS-0.6.1.apk --compare out/RARDS-0.6.2.apk
 ```
+
+期望版本号从 `--compare` 的文件名（`RARDS-x.y.z.apk`）认；想显式给就加
+`--expect 0.6.2 --from 0.6.1 --files 4`。国内直连 `github.com` 不通时给 JVM 挂代理：
+`-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7877`。
 
 它走的是端上同一份代码：`releases/latest` → `payload.json` → 下小包 → 换文件 + 重签 →
 和整包逐条目一致。**真机只剩「系统安装器」那一下没验。**

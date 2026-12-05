@@ -12,7 +12,12 @@ import java.util.Map;
  * <pre>
  * javac -cp "build\javac;&lt;apksigner.jar&gt;&lt;android.jar&gt;" -d temp\live tools\javatest\LiveCheck.java
  * java -cp "temp\live;build\javac;&lt;apksigner.jar&gt;&lt;android.jar&gt;" com.xuewu.xards.LiveCheck \
- *      --base out\RARDS-0.6.0.apk --compare out\RARDS-0.6.1.apk
+ *      --base out\RARDS-0.6.1.apk --compare out\RARDS-0.6.2.apk
+ *
+ * # 版本号从 --compare 的文件名（RARDS-x.y.z.apk）认；想显式给：
+ *      --expect 0.6.2 --from 0.6.1 --files 4
+ * # 国内直连不通时给 JVM 挂代理：
+ *      -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7877
  * </pre>
  *
  * <p>和 App 里走的是同一条路：
@@ -37,6 +42,17 @@ public final class LiveCheck {
                 }
             }
         }
+        String comparePath = opt.containsKey("compare") ? opt.get("compare") : "";
+        String expect = opt.containsKey("expect") ? opt.get("expect") : versionOf(comparePath);
+        if (expect == null || expect.isEmpty()) {
+            expect = "0.6.1";      // 老版本的行为：没给 --expect 也没法从 --compare 认出来
+        }
+        String from = opt.containsKey("from") ? opt.get("from") : "";
+        long files = opt.containsKey("files") ? parse(opt.get("files")) : -1L;
+        System.out.println("期望版本 " + expect
+                + (from.isEmpty() ? "" : "（比 " + from + " 新）")
+                + (files > 0 ? "，小包里 " + files + " 个文件" : ""));
+
         String api = opt.containsKey("api") ? opt.get("api") : SelfUpdate.RARDS_API;
         check("有发布源", api != null && !api.isEmpty(), String.valueOf(api));
         if (api == null || api.isEmpty()) {
@@ -74,10 +90,14 @@ public final class LiveCheck {
         }
         System.out.println("release: " + release.tag + "  " + release.title + "  资产 "
                 + release.assets.size() + " 个");
-        check("版本号认出来了", "0.6.1".equals(release.version), String.valueOf(release.version));
+        check("版本号认出来了", expect.equals(release.version), String.valueOf(release.version));
         check("有 payload.json 资产", release.asset("payload.json") != null, "");
-        check("比 0.6.0 新",
-                release.version != null && KmodStore.compareVersion(release.version, "0.6.0") > 0, "");
+        if (from.isEmpty()) {
+            check("release 里有版本号", release.version != null, "");
+        } else {
+            check("比 " + from + " 新", release.version != null
+                    && KmodStore.compareVersion(release.version, from) > 0, "");
+        }
 
         // 2. 读 payload.json（App 里 RardsSelfUpdate.resolve）
         RardsSelfUpdate.Info info = RardsSelfUpdate.resolve(release, 20000);
@@ -88,9 +108,13 @@ public final class LiveCheck {
             finish();
             return;
         }
-        check("版本对得上", "0.6.1".equals(info.version), info.version);
+        check("版本对得上", expect.equals(info.version), info.version);
         check("底包写的是 1.61.27596", "1.61.27596".equals(info.base), info.base);
-        check("要换 3 个文件", info.fileCount == 3, String.valueOf(info.fileCount));
+        if (files > 0) {
+            check("要换 " + files + " 个文件", info.fileCount == files, String.valueOf(info.fileCount));
+        } else {
+            check("小包里有文件", info.fileCount > 0, String.valueOf(info.fileCount));
+        }
         check("小包不到 1 MB", info.zipSize > 0 && info.zipSize < 1048576,
                 String.valueOf(info.zipSize));
 
@@ -166,6 +190,24 @@ public final class LiveCheck {
 
     private static String str(Object v) {
         return v == null ? "" : String.valueOf(v);
+    }
+
+    /** 从 `out/RARDS-0.6.2.apk` 这种文件名里认版本号；认不出返回空串 */
+    private static String versionOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("RARDS-([0-9]+\\.[0-9]+\\.[0-9]+)\\.apk").matcher(path);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static long parse(String text) {
+        try {
+            return Long.parseLong(String.valueOf(text).trim());
+        } catch (Exception e) {
+            return -1L;
+        }
     }
 
     private static long num(Object v) {

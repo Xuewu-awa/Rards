@@ -64,12 +64,38 @@ foreach ($a in $assets) {
 if (-not (Test-Path $NotesFile)) { throw "缺少说明 $NotesFile（先跑 tools\release.ps1）" }
 Log ("$Repo  $Tag  资产 " + (($assets | ForEach-Object { "$($_.Name) $([math]::Round($_.Size / 1MB, 2)) MB" }) -join '、'))
 
+# ---- 带重试的 API（代理不稳时 HttpClient 会 EOF；每次重试前等 2 秒）
+function Api {
+    param([string]$Uri, [string]$Method = 'Get', [string]$Json = '')
+    $last = $null
+    for ($i = 1; $i -le 8; $i++) {
+        try {
+            if ($Json) {
+                return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $Headers `
+                    -ContentType 'application/json; charset=utf-8' `
+                    -Body ([Text.Encoding]::UTF8.GetBytes($Json)) -TimeoutSec 120
+            }
+            return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $Headers -TimeoutSec 120
+        } catch {
+            $last = $_
+            Log ("  API 第 $i 次没通（" + $_.Exception.Message + "），2 秒后再试")
+            Start-Sleep -Seconds 2
+        }
+    }
+    throw "API 失败 $Uri ：$($last.Exception.Message)"
+}
+
+function FindRelease {
+    $list = Api -Uri "$Api/releases?per_page=100"
+    foreach ($r in $list) {
+        if ($r.tag_name -eq $Tag) { return $r }
+    }
+    return $null
+}
+
 # ---- draft release
 $body = Get-Content $NotesFile -Raw -Encoding UTF8
-$release = $null
-foreach ($r in (Invoke-RestMethod -Uri "$Api/releases?per_page=100" -Headers $Headers -TimeoutSec 60)) {
-    if ($r.tag_name -eq $Tag) { $release = $r }
-}
+$release = FindRelease
 if ($release) {
     Log "已经有 $Tag（id=$($release.id)，draft=$($release.draft)），复用"
 } else {
@@ -81,15 +107,19 @@ if ($release) {
         draft = $true
         prerelease = $false
     } | ConvertTo-Json -Depth 4
-    $release = Invoke-RestMethod -Method Post -Uri "$Api/releases" -Headers $Headers `
-        -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($payload)) -TimeoutSec 60
+    try {
+        $release = Api -Method Post -Uri "$Api/releases" -Json $payload
+    } catch {
+        # 上一次可能已经建好了、只是响应丢了：再看一眼，别建出第二个
+        $release = FindRelease
+        if (-not $release) { throw }
+    }
     Log "draft release 建好了（id=$($release.id)）"
 }
 
 # ---- 传资产
 $existing = @()
-try { $existing = (Invoke-RestMethod -Uri "$Api/releases/$($release.id)/assets?per_page=100" -Headers $Headers -TimeoutSec 60) } catch { }
+try { $existing = Api -Uri "$Api/releases/$($release.id)/assets?per_page=100" } catch { }
 foreach ($a in $assets) {
     $hit = $existing | Where-Object { $_.name -eq $a.Name } | Select-Object -First 1
     if ($hit -and $hit.size -eq $a.Size) {
@@ -98,7 +128,7 @@ foreach ($a in $assets) {
     }
     if ($hit) {
         Log "重传 $($a.Name)（旧 $($hit.size) ≠ $($a.Size)）"
-        Invoke-RestMethod -Method Delete -Uri "$Api/releases/assets/$($hit.id)" -Headers $Headers -TimeoutSec 60 | Out-Null
+        Api -Method Delete -Uri "$Api/releases/assets/$($hit.id)" | Out-Null
     }
     # token 走 curl 的 stdin 配置；--upload-file 是流式的，1.2 GB 也不吃内存
     $cfg = @"
@@ -110,7 +140,8 @@ expect100-timeout = 30
 connect-timeout = 30
 "@
     $started = Get-Date
-    $httpCode = ($cfg | & curl.exe -sS --http1.1 -X POST --config - `
+    $httpCode = ($cfg | & curl.exe -sS --http1.1 --retry 5 --retry-delay 3 `
+        --retry-connrefused -X POST --config - `
         --upload-file $a.Path `
         "$Uploads/releases/$($release.id)/assets?name=$($a.Name)" `
         -o temp\upload-last.json -w "%{http_code}")
@@ -128,11 +159,10 @@ if ($DryRun) {
     Log "DryRun：留在 draft（$Api/releases/$($release.id)）"
     return
 }
-$release = Invoke-RestMethod -Method Patch -Uri "$Api/releases/$($release.id)" -Headers $Headers `
-    -ContentType 'application/json; charset=utf-8' `
-    -Body ([Text.Encoding]::UTF8.GetBytes((@{ draft = $false } | ConvertTo-Json))) -TimeoutSec 60
+$release = Api -Method Patch -Uri "$Api/releases/$($release.id)" `
+    -Json (@{ draft = $false } | ConvertTo-Json)
 Log ("已发布：draft=$($release.draft) tag=$($release.tag_name)")
-foreach ($a in (Invoke-RestMethod -Uri "$Api/releases/$($release.id)/assets?per_page=100" -Headers $Headers)) {
+foreach ($a in (Api -Uri "$Api/releases/$($release.id)/assets?per_page=100")) {
     Log ("  " + $a.name + "  " + $a.size + " 字节")
 }
 Log ("release 页：" + $release.html_url)

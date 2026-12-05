@@ -138,9 +138,16 @@ java -cp "temp\live;build\javac;$apksig;$android" com.xuewu.xards.LiveCheck `
 
 `LiveCheck` 走的是**端上同一份代码**：读 `releases/latest` → 找到 `payload.json` → 验版本 / 底包 /
 文件数 → 下小包（`Catalog.download`，自带 sha256）→ 换文件 + 重签 → 和整包逐条目比对。
-15 条断言全 PASS 才算这一版发对了（v0.6.2 实测 15/15）。
+15 条断言全 PASS 才算这一版发对了（v0.6.1 / v0.6.2 实测都是 15/15）。
+
+期望版本号默认从 `--compare` 的文件名（`RARDS-x.y.z.apk`）认，想显式给就加
+`--expect 0.6.2 --from 0.6.1 --files 4`；直连 `github.com` 不通时给 JVM 挂代理
+（`-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=7877`）。
 
 > 没装 `gh` 也能发：`pwsh -File tools/publish-release.ps1 -Version 0.6.2` 用凭据管理器里存的那把
 > git token（scope 要 `repo`），先建 draft → 传四个资产 → 全传完才 `draft:false`
-> （半成品 release 不会被 `/releases/latest` 看到）。重跑会跳过同名同大小的资产。
-> 1.23 GB 的 APK 上传实测 2.49 MB/s、约 8 分钟。
+> （半成品 release 不会被 `/releases/latest` 看到）。重跑会跳过同名同大小的资产，
+> API 调用自带 8 次重试，curl 上传带 `--retry 5`。
+> **代理的坑**：`github.com` / `uploads.github.com` 走本地代理可能 TLS 握手失败（时通时断），
+> 而 `api.github.com` / 资产上传**直接连反而稳** —— 发的时候把 `HTTP(S)_PROXY` 去掉再跑。
+> 1.23 GB 的 APK 上传实测：0.6.1 直连 2.49 MB/s / 493 秒；0.6.2 直连 **4.57 MB/s / 269 秒**。
