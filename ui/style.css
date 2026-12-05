@@ -534,6 +534,7 @@ input,textarea{font:inherit;color:inherit}
 .row-v{flex:0 0 auto;font:400 10px/1 var(--mono);letter-spacing:.4px;color:var(--dim);max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-v.on{color:var(--amber-2)}
 .row-v.warn{color:#ff9f8e}
+.row-v.link{color:var(--amber-2);letter-spacing:1px}
 .row .chev{flex:0 0 auto;color:var(--dim-2)}
 .row .chev .ic{width:13px;height:13px}
 .row:active{background:rgba(255,255,255,.035)}
@@ -862,17 +863,6 @@ input,textarea{font:inherit;color:inherit}
    ========================================================================= */
 
 /* ---- 通用：子页头 / 返回 ---- */
-.mods-tools{padding:2px var(--pad) 4px}
-.tool{
-  display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 10px;
-  border:1px dashed rgba(158,207,210,.26);background:rgba(47,90,94,.12);
-  color:var(--cream-2);text-align:left;
-}
-.tool .ic{width:13px;height:13px;color:var(--amber);stroke-width:1.7}
-.tool b{font-size:11px;font-weight:700;letter-spacing:.8px}
-.tool span{margin-left:auto;font:400 8.5px/1 var(--mono);letter-spacing:.6px;color:var(--dim-2)}
-.tool:active{background:rgba(47,90,94,.28);border-color:rgba(158,207,210,.4)}
-
 .page-head.sub{display:flex;align-items:flex-end;gap:10px;padding-bottom:10px}
 .page-head.sub .back{
   width:32px;height:32px;flex:0 0 auto;margin-bottom:6px;
@@ -918,7 +908,8 @@ input,textarea{font:inherit;color:inherit}
 .mismatch li{font:9.5px/1.7 var(--mono);color:var(--dim);word-break:break-all}
 
 /* ---- 发现页 ---- */
-.disc-bar{display:flex;gap:7px;padding:2px var(--pad) 8px}
+.disc-bar{display:flex;align-items:stretch;gap:7px;padding:2px var(--pad) 8px}
+.disc-bar .icon-btn{width:34px;height:34px;flex:0 0 auto}
 .disc-input{
   flex:1;min-width:0;height:34px;padding:0 10px;
   border:1px solid var(--line-2);background:rgba(9,8,18,.6);
@@ -941,7 +932,7 @@ input,textarea{font:inherit;color:inherit}
 }
 .disc-badge.on{color:var(--ok);border-color:rgba(143,214,168,.3)}
 
-/* ---- 更新页 ---- */
+/* ---- 更新（0.6.2：进度就地长在设置的那一块里，不再单独占一页） ---- */
 .up-plate{padding-bottom:12px}
 .up-track{
   height:4px;margin:12px 12px 8px;background:rgba(255,255,255,.06);overflow:hidden;
@@ -953,6 +944,10 @@ input,textarea{font:inherit;color:inherit}
 }
 .up-detail{margin:0 12px;font-size:10.5px;line-height:1.7;color:var(--dim);white-space:pre-line}
 .up-plate .acts{padding:10px 12px 2px}
+.up-inline{padding:2px 0 10px;background:linear-gradient(180deg,rgba(126,203,207,.045),transparent 60%)}
+.up-inline[hidden]{display:none}
+.up-inline .up-track{margin-top:10px}
+.up-inline .acts{padding:8px 12px 2px}
 .uplog{
   margin:10px 12px 2px;padding:8px 10px;max-height:132px;overflow:auto;
   border:1px dashed var(--line-3);background:#06050c;
@@ -966,17 +961,46 @@ input,textarea{font:inherit;color:inherit}
 .note-li:last-child{border-bottom:0}
 .note-li i{font-style:normal;color:var(--dim-2);font-family:var(--mono);font-size:9.5px}
 
-/* ---- 更新日志页 ---- */
-.clog{padding:0 var(--pad)}
-.clog-rel.now{border-color:rgba(158,207,210,.3)}
-.clog-title{margin:8px 12px 0;font-size:11px;font-weight:700;color:var(--amber-2);letter-spacing:.6px}
-.clog-items{margin:8px 0 12px;padding:0 14px 0 28px}
+/* ---- 更新日志页（0.6.2：手写时间线，照早期横屏版那块「V x.y · 日期 + 几条」） ---- */
+.clog{position:relative;padding:2px calc(var(--pad) + 4px) 0 calc(var(--pad) + 12px)}
+.clog-sub{
+  margin:0 var(--pad) 12px;padding-bottom:9px;
+  border-bottom:1px dashed rgba(255,214,170,.14);
+  font-size:11px;letter-spacing:2px;color:var(--dim);
+}
+.clog::before{
+  content:"";position:absolute;left:calc(var(--pad) + 2px);top:4px;bottom:10px;width:1px;
+  background:linear-gradient(180deg,rgba(158,207,210,.34),rgba(158,207,210,.05));
+}
+.clog-rel{position:relative;margin:0 0 16px}
+.clog-rel::before{
+  content:"";position:absolute;left:-10px;top:6px;width:7px;height:7px;
+  border:1px solid rgba(158,207,210,.45);background:#0b0913;
+}
+.clog-rel.now::before{
+  background:var(--amber);border-color:var(--amber);
+  box-shadow:0 0 8px rgba(126,203,207,.55);
+}
+.clog-meta{display:flex;align-items:baseline;gap:7px}
+.clog-meta b{font:800 12.5px/1.2 var(--mono);letter-spacing:.6px;color:var(--cream)}
+.clog-meta span{font:400 9px/1 var(--mono);letter-spacing:.5px;color:var(--dim-2)}
+.clog-meta i{
+  font-style:normal;padding:2px 5px;border:1px solid rgba(255,192,122,.26);
+  font:700 7.5px/1 var(--mono);letter-spacing:1px;color:#ffc07a;
+}
+.clog-title{margin:6px 0 0;font-size:11px;font-weight:700;color:var(--amber-2);letter-spacing:.5px}
+.clog-items{margin:7px 0 0;padding:0 0 0 14px}
 .clog-items li{
-  position:relative;margin:5px 0;font-size:10.5px;line-height:1.7;color:var(--dim);list-style:none;
+  position:relative;margin:4px 0;font-size:10.5px;line-height:1.75;color:var(--dim);list-style:none;
 }
 .clog-items li::before{
-  content:"";position:absolute;left:-13px;top:7px;width:4px;height:4px;
+  content:"";position:absolute;left:-10px;top:7px;width:4px;height:4px;
   background:var(--amber-3);box-shadow:0 0 5px rgba(126,203,207,.4);
+}
+.clog-sec{
+  margin:20px 0 12px;padding-bottom:6px;
+  border-bottom:1px dashed rgba(255,214,170,.14);
+  font:700 8.5px/1.7 var(--mono);letter-spacing:1.2px;color:var(--dim-2);
 }
 
 /* ---- 纸张里的路径列表（冲突下钻） ---- */
@@ -1024,17 +1048,16 @@ input,textarea{font:inherit;color:inherit}
   #page-logs .page-in{max-width:1040px}
   .logbox{max-height:46vh}
 
-  /* 更新页：RARDS 小包一整行，游戏包 / 端内注入并排，说明整行 */
+  /* 游戏更新页：游戏包一整行，端内注入并排 */
   #page-update .page-in{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;align-items:start}
   #page-update .page-in > .page-head,
   #page-update .page-in > .page-pad,
-  #page-update .page-in > #radsPlate,
-  #page-update .page-in > #updNotes{grid-column:1 / -1}
+  #page-update .page-in > #updGamePlate{grid-column:1 / -1}
   .uplog{max-height:180px}
 
-  /* 更新日志：两列 */
-  #page-changelog .clog{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-items:start}
-  #page-changelog .clog-rel{margin-top:12px}
+  /* 更新日志：单列时间线，宽屏别拉太长 */
+  #page-changelog .clog{max-width:660px}
+  #page-changelog .clog-sub{max-width:640px}
 
   /* 底栏在宽屏上收窄，别横贯整块平板 */
   .dock{left:50%;right:auto;transform:translateX(-50%);width:min(560px,100%)}

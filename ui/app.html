@@ -73,6 +73,9 @@
   <symbol id="i-info" viewBox="0 0 24 24">
     <circle cx="12" cy="12" r="8.8"/><path d="M12 10.8v5.6M12 7.6v.2"/>
   </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24">
+    <circle cx="10.6" cy="10.6" r="6.4"/><path d="M15.4 15.4 20.4 20.4"/>
+  </symbol>
   <symbol id="i-sort-up" viewBox="0 0 24 24"><path d="M12 19.4V5.2M6.6 10.6 12 5.2l5.4 5.4"/></symbol>
   <symbol id="i-sort-down" viewBox="0 0 24 24"><path d="M12 4.6v14.2M6.6 13.4 12 18.8l5.4-5.4"/></symbol>
 </svg>
@@ -160,14 +163,6 @@
           <button class="f" data-f="pak">PAK</button>
         </div>
 
-        <div class="mods-tools">
-          <button class="tool" id="modsDiscover">
-            <svg class="ic"><use href="#i-down"/></svg>
-            <b>发现新模组</b>
-            <span>kmod 官方索引</span>
-          </button>
-        </div>
-
         <div class="mods" id="modList"></div>
         <div class="page-pad"></div>
       </div>
@@ -194,31 +189,26 @@
       </div>
     </section>
 
-    <!-- ======================================================== 发现（P1-5：kmod-index） -->
+    <!-- ======================================================== 发现（P1-5：kmod-index，0.6.2 起进底栏） -->
     <section class="page" id="page-discover">
       <div class="page-in">
-        <header class="page-head sub">
-          <button class="back" data-go="mods" aria-label="返回">
-            <svg class="ic"><use href="#i-chev"/></svg>
-          </button>
-          <div class="sub-t">
-            <span class="ph-k" data-pix="DISCOVER"></span>
-            <h1 class="page-title">发现</h1>
-          </div>
-          <button class="icon-btn" id="discoverRefresh" aria-label="重新拉索引">
-            <svg class="ic"><use href="#i-refresh"/></svg>
-          </button>
+        <header class="page-head">
+          <span class="ph-num" data-pix="03" data-pix-scale="8" aria-hidden="true"></span>
+          <h1 class="page-title">发现<sup id="discCount">0</sup></h1>
         </header>
         <div class="disc-bar">
           <input class="disc-input" id="discoverSearch" type="search" placeholder="搜名字 / 作者 / 说明" autocomplete="off">
+          <button class="icon-btn" id="discoverRefresh" aria-label="重新拉索引">
+            <svg class="ic"><use href="#i-refresh"/></svg>
+          </button>
         </div>
-        <p class="disc-state" id="discoverState">点右上刷新，从 kmod 的模组索引里拉一份列表。</p>
+        <p class="disc-state" id="discoverState">从 kmod 的模组索引里拉一份列表；装之前会对 sha256。</p>
         <div class="mods" id="discoverList"></div>
         <div class="page-pad"></div>
       </div>
     </section>
 
-    <!-- ======================================================== 更新（RARDS 小包 + 游戏整包） -->
+    <!-- ======================================================== 游戏更新（官方包 → 注入 → 重签 → 安装） -->
     <section class="page" id="page-update">
       <div class="page-in">
         <header class="page-head sub">
@@ -226,45 +216,13 @@
             <svg class="ic"><use href="#i-chev"/></svg>
           </button>
           <div class="sub-t">
-            <span class="ph-k" data-pix="UPDATE"></span>
-            <h1 class="page-title">更新</h1>
+            <span class="ph-k" data-pix="KARDS"></span>
+            <h1 class="page-title">游戏更新</h1>
           </div>
         </header>
 
-        <!-- RARDS 本体：只换我们自己的几 MB 文件，重签成新安装包 -->
-        <section class="plate up-plate" id="radsPlate">
-          <header class="plate-h"><span class="ph-k" data-pix="RARDS"></span><b>RARDS 本体</b>
-            <span class="ph-r" id="radsState">还没查</span>
-          </header>
-          <div class="rows">
-            <div class="row">
-              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
-              <span class="row-t"><b>本版</b></span>
-              <span class="row-v" id="radsLocal">—</span>
-            </div>
-            <div class="row">
-              <span class="row-i"><svg class="ic"><use href="#i-down"/></svg></span>
-              <span class="row-t"><b>发布源最新</b></span>
-              <span class="row-v" id="radsRemote">—</span>
-            </div>
-            <div class="row">
-              <span class="row-i"><svg class="ic"><use href="#i-pin"/></svg></span>
-              <span class="row-t"><b>小包</b></span>
-              <span class="row-v" id="radsPkg">—</span>
-            </div>
-          </div>
-          <div class="up-track"><i id="radsBar"></i></div>
-          <p class="up-detail" id="radsDetail">只下几 MB 的差量包：换掉已装包里的 dex / 界面 / 资源，再重签安装。游戏数据一个字节都不动。</p>
-          <div class="acts">
-            <button class="btn sm" id="radsCheck"><svg class="ic"><use href="#i-refresh"/></svg>检查</button>
-            <button class="btn sm amber" id="radsRun"><svg class="ic"><use href="#i-down"/></svg><span id="radsRunTxt">更新 RARDS</span></button>
-            <button class="btn sm" id="radsStop">取消</button>
-          </div>
-          <pre class="uplog" id="radsLog"></pre>
-        </section>
-
         <!-- 游戏本体：官方出新包，下整包 + 注入 -->
-        <section class="plate">
+        <section class="plate" id="updGamePlate">
           <header class="plate-h"><span class="ph-k" data-pix="OFFICIAL"></span><b>游戏包（KARDS）</b>
             <span class="ph-r" id="updKeyState">—</span>
           </header>
@@ -292,7 +250,7 @@
             <span class="ph-r" id="updPhase">还没开始</span>
           </header>
           <div class="up-track"><i id="updBar"></i></div>
-          <p class="up-detail" id="updDetail">官方包 → 改清单 → 换名字 / 图标 → 重签 → 安装。全程不用电脑。</p>
+          <p class="up-detail" id="updDetail">官方包 → 改清单 → 换名字 / 图标 → 重签 → 安装。全程不用电脑；下整包约 1.2 GB，可续传，中途失败只删临时文件。</p>
           <div class="acts">
             <button class="btn sm" id="updCheck"><svg class="ic"><use href="#i-refresh"/></svg>检查</button>
             <button class="btn sm amber" id="updStart"><svg class="ic"><use href="#i-down"/></svg>下载并注入</button>
@@ -302,15 +260,6 @@
           <pre class="uplog" id="updLog"></pre>
         </section>
 
-        <section class="plate" id="updNotes">
-          <header class="plate-h"><span class="ph-k" data-pix="NOTES"></span><b>两种更新，别搞混</b></header>
-          <div class="rows">
-            <div class="note-li"><b>RARDS 本体</b>：从 GitHub release 下几 MB 小包，换掉 dex / 界面 / 资源 / 清单，重签成新安装包 —— 游戏数据一个字节不动，随时能更</div>
-            <div class="note-li"><b>游戏包</b>：官方强制更新时用。下整包（约 1.2 GB，可续传）→ 注入 → 重签 → 覆盖安装</div>
-            <div class="note-li">两条路都是同一把 testkey 签名，装完重开就是新版；模组和 pak 在 <i>Android/media/&lt;包名&gt;/kmod/</i>，不会丢</div>
-            <div class="note-li">中途失败只删临时文件，原来的包一个字节都不改</div>
-          </div>
-        </section>
         <div class="page-pad"></div>
       </div>
     </section>
@@ -327,6 +276,7 @@
             <h1 class="page-title">更新日志</h1>
           </div>
         </header>
+        <p class="clog-sub">樱时 · 五序 我们于此相遇</p>
         <div class="clog" id="changelogList"></div>
         <div class="page-pad"></div>
       </div>
@@ -389,21 +339,32 @@
           <h1 class="page-title">设置</h1>
         </header>
 
-        <section class="plate">
-          <header class="plate-h"><span class="ph-k" data-pix="UPDATE"></span><b>更新</b></header>
+        <section class="plate" id="updatePlate">
+          <header class="plate-h"><span class="ph-k" data-pix="UPDATE"></span><b>更新</b>
+            <span class="ph-r" id="radsState">—</span>
+          </header>
           <div class="rows">
+            <button class="row" id="setCheckRads">
+              <span class="row-i"><svg class="ic"><use href="#i-sun"/></svg></span>
+              <span class="row-t"><b>RARDS 更新</b><i>本体 + 内置 kmod，一起换</i></span>
+              <span class="row-v" id="radsVer">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
             <button class="row" id="setCheckGame">
               <span class="row-i"><svg class="ic"><use href="#i-down"/></svg></span>
-              <span class="row-t"><b>检查更新</b><i>RARDS 小包 · 游戏整包</i></span>
+              <span class="row-t"><b>游戏更新</b><i>KARDS 官方新包，端内注入</i></span>
               <span class="row-v" id="gameVersion">—</span>
               <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
             </button>
-            <button class="row" id="setCheckKmod">
-              <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
-              <span class="row-t"><b>kmod 加载器</b><i>内嵌的加载器查上游新版</i></span>
-              <span class="row-v" id="kmodVersion">—</span>
-              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
-            </button>
+          </div>
+          <!-- RARDS 更新时，进度就长在这盘子里（不再单独占一页） -->
+          <div class="up-inline" id="radsProg" hidden>
+            <div class="up-track"><i id="radsBar"></i></div>
+            <p class="up-detail" id="radsDetail">只下几 MB 的差量包：换掉已装包里的 dex / 界面 / 资源，再重签安装。游戏数据一个字节都不动。</p>
+            <div class="acts">
+              <button class="btn sm" id="radsStop">取消</button>
+            </div>
+            <pre class="uplog" id="radsLog"></pre>
           </div>
         </section>
 
@@ -454,11 +415,12 @@
               <span class="row-t"><b>RARDS</b></span>
               <span class="row-v" id="aboutVer">—</span>
             </div>
-            <div class="row">
+            <button class="row" id="aboutKmodRow">
               <span class="row-i"><svg class="ic"><use href="#i-info"/></svg></span>
-              <span class="row-t"><b>kmod loader</b></span>
-              <span class="row-v" id="aboutKmod">—</span>
-            </div>
+              <span class="row-t"><b>kmod 加载器</b><i>点一下问上游有没有新版</i></span>
+              <span class="row-v" id="kmodVersion">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
             <div class="row">
               <span class="row-i"><svg class="ic"><use href="#i-cards"/></svg></span>
               <span class="row-t"><b>游戏</b></span>
@@ -467,7 +429,35 @@
             <button class="row" id="setChangelog">
               <span class="row-i"><svg class="ic"><use href="#i-book"/></svg></span>
               <span class="row-t"><b>更新日志</b></span>
-              <span class="row-v">V0.6</span>
+              <span class="row-v" id="changelogVer">—</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="plate">
+          <header class="plate-h"><span class="ph-k" data-pix="CREDITS"></span><b>制作组</b></header>
+          <div class="rows">
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-sun"/></svg></span>
+              <span class="row-t"><b>制作 / UI</b><i>从 V0.2 测试版到现在的界面</i></span>
+              <span class="row-v">氧化铜依旧CuO</span>
+            </div>
+            <button class="row" id="setAuthorPage">
+              <span class="row-i"><svg class="ic"><use href="#i-info"/></svg></span>
+              <span class="row-t"><b>作者主页</b><i>bilibili @氧化铜依旧CuO</i></span>
+              <span class="row-v link">打开</span>
+              <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
+            </button>
+            <div class="row">
+              <span class="row-i"><svg class="ic"><use href="#i-shield"/></svg></span>
+              <span class="row-t"><b>特别感谢</b><i>从测试版一路陪着挑毛病</i></span>
+              <span class="row-v">大道理怪</span>
+            </div>
+            <button class="row" id="setRepo">
+              <span class="row-i"><svg class="ic"><use href="#i-book"/></svg></span>
+              <span class="row-t"><b>开源地址</b><i>源码 / 出包工具 / 测试</i></span>
+              <span class="row-v link">GitHub</span>
               <span class="chev"><svg class="ic"><use href="#i-chev"/></svg></span>
             </button>
           </div>
@@ -493,6 +483,9 @@
     </button>
     <button class="tab" data-tab="mods">
       <svg class="ic"><use href="#i-cards"/></svg><span>模组</span>
+    </button>
+    <button class="tab" data-tab="discover">
+      <svg class="ic"><use href="#i-search"/></svg><span>发现</span>
     </button>
     <button class="tab" data-tab="logs">
       <svg class="ic"><use href="#i-book"/></svg><span>日志</span>

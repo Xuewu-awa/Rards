@@ -2385,12 +2385,13 @@ public void openInBrowser(final String url) {
             RardsSelfUpdate.cancel();
         }
 
-        // ==================== 更新检查（占位，下一步接真东西） ====================
-        
+        // ==================== kmod 上游检查（关于 → kmod 加载器） ====================
+
         @JavascriptInterface
         public void checkSelfUpdate() {
             // kmod 是内嵌的上游库：直接读 GitHub 的 latest release（标题里写着 loader 版本）。
-            // RARDS 自己的发布源还没建，SelfUpdate.RARDS_API 空着就老实说查不了。
+            // 上游出了新版也得等下一版 RARDS 出包，所以界面只负责说一句「上游有了」；
+            // RARDS 自己的更新走 radsCheck / radsUpdate（小包，见上面的 RARDS 自更新）。
             kmodExecutor.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -2399,7 +2400,6 @@ public void openInBrowser(final String url) {
                         out.put("ok", true);
                         out.put("kmod", KmodStore.KMOD_VERSION);
                         out.put("rards", KmodStore.RARDS_VERSION);
-                        out.put("rardsSource", SelfUpdate.RARDS_API.isEmpty() ? "" : SelfUpdate.RARDS_API);
 
                         SelfUpdate.Release release = SelfUpdate.queryKmod(12000);
                         JSONObject kmod = new JSONObject();
@@ -2418,25 +2418,6 @@ public void openInBrowser(final String url) {
                             kmod.put("error", release.error);
                         }
                         out.put("kmodRelease", kmod);
-
-                        // RARDS 自己那一半（P2-3）：发布源在 RardsBuild.RELEASE_API，
-                        // 没配仓库时 queryRards 只回「没有发布源」。
-                        SelfUpdate.Release rards = SelfUpdate.queryRards(12000);
-                        JSONObject rardsJson = new JSONObject();
-                        rardsJson.put("ok", rards.ok);
-                        if (rards.ok) {
-                            rardsJson.put("tag", rards.tag);
-                            rardsJson.put("title", rards.title);
-                            rardsJson.put("url", rards.url);
-                            rardsJson.put("published", rards.published);
-                            rardsJson.put("latest", rards.version == null ? "" : rards.version);
-                            rardsJson.put("hasNew", rards.version != null
-                                    && KmodStore.compareVersion(rards.version, KmodStore.RARDS_VERSION) > 0);
-                            if (rards.notes != null) rardsJson.put("notes", rards.notes);
-                        } else {
-                            rardsJson.put("error", rards.error);
-                        }
-                        out.put("rardsRelease", rardsJson);
                     } catch (Throwable t) {
                         try {
                             out.put("ok", false);

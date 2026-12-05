@@ -35,10 +35,10 @@ var S = {
   suppressCrashModal: false
 };
 
-var TABS = { home: 1, mods: 1, logs: 1, settings: 1 };
-/* 不是底栏窗口、但可以是「当前页」的页：详情 / 发现 / 更新 / 更新日志。
-   这些页用一个返回按钮回到底栏那四页，底栏保持四格。 */
-var SUBPAGES = { detail: 'mods', discover: 'mods', update: 'settings', changelog: 'settings' };
+var TABS = { home: 1, mods: 1, discover: 1, logs: 1, settings: 1 };
+/* 不是底栏窗口、但可以是「当前页」的页：详情 / 游戏更新 / 更新日志。
+   这些页用一个返回按钮回到底栏那五页，底栏保持五格。 */
+var SUBPAGES = { detail: 'mods', update: 'settings', changelog: 'settings' };
 var DEFAULT_LINE = '夜里很安静。\n灯给你留着了。';
 var PHASE = { starting: '启动中', stable: '稳定', loading: '载入中', init: '初始化', boot: '启动中' };
 
@@ -212,14 +212,10 @@ function go(tab) {
   if (tab === 'update') {
     bridge('kmodUpdateStatus');
     renderUpdate();
-    radsRender();
-    // 第一次进更新页顺手查一遍（查过就不再重复发请求）
-    var rr = S.rads || {};
-    if (window.Android && !rr.latest && !rr.error && !rr.checking && !rr.busy) radsCheck(false);
   }
   if (tab === 'changelog') loadChangelog();
   if (tab === 'logs') { bridge('kmodCrash'); bridge('kmodLog', 200); }
-  if (tab === 'settings') { bridge('kmodStatus'); typeKongxiang(); }
+  if (tab === 'settings') { bridge('kmodStatus'); radsRender(); typeKongxiang(); }
   dbg('tab ' + tab);
 }
 
@@ -280,15 +276,16 @@ function applyInfo(json) {
   if (d.kmodVersion) S.kmodVersion = d.kmodVersion;
   if (d.gameVersion) S.gameVersion = d.gameVersion;
 
-  setText('#aboutVer', (S.rardsVersion ? S.rardsVersion + ' · ' : '') + (S.appVersion || '—'));
-  setText('#aboutKmod', S.kmodVersion || '—');
+  setText('#aboutVer', (S.rardsVersion ? 'V' + S.rardsVersion + ' · ' : '') + (S.appVersion || '—'));
   setText('#aboutGame', S.gameVersion || '—');
   setText('#kmodVersion', S.kmodVersion || '—');
   setText('#gameVersion', S.gameVersion || '—');
+  setText('#changelogVer', changelogLatest());
   setText('#wcFootVer', S.appVersion || '—');
   setText('#wcKmod', S.kmodVersion || '—');
   setText('#wcGame', S.gameVersion || '—');
   if (d.modsDir) setText('#modsPath', d.modsDir);
+  radsRender();
 }
 
 function greet() {
@@ -751,11 +748,12 @@ function kmodOnList(json) {
   var total = totalCount();
 
   setText('#modsCount', total);
-  setText('#aboutVer', (S.rardsVersion ? S.rardsVersion + ' · ' : '') + (S.appVersion || '—'));
-  setText('#aboutKmod', S.kmodVersion || '—');
+  setText('#aboutVer', (S.rardsVersion ? 'V' + S.rardsVersion + ' · ' : '') + (S.appVersion || '—'));
   setText('#aboutGame', S.gameVersion || '—');
   setText('#kmodVersion', S.kmodVersion || '—');
   setText('#gameVersion', S.gameVersion || '—');
+  setText('#changelogVer', changelogLatest());
+  radsRender();
 
   renderMods();
   // 详情页开着的时候（比如刚装完 / 刚重载）跟着刷新；模组没了就退回列表
@@ -796,7 +794,6 @@ function kmodOnStatus(json) {
   if (stQuar) stQuar.parentNode.classList.toggle('warn', q.length > 0);
 
   setText('#stateHint', 'kmod ' + (S.kmodVersion || '—'));
-  setText('#aboutKmod', S.kmodVersion || '—');
   setText('#aboutGame', d.gameVersion || S.gameVersion || '—');
   setText('#kmodVersion', S.kmodVersion || '—');
   setText('#gameVersion', d.gameVersion || S.gameVersion || '—');
@@ -1060,13 +1057,15 @@ function renderDiscover() {
   var host = $('#discoverList');
   if (!host) return;
   if (!S.catalog) {
+    setText('#discCount', 0);
     host.innerHTML = '<div class="empty"><img class="empty-pet" src="niko/pet.png" alt="">' +
       '<span class="empty-k" data-pix="NO SIGNAL"></span>' +
-      '<div class="ep"><b>还没连上索引</b>点右上角刷新，或者确认网络通。</div></div>';
+      '<div class="ep"><b>还没连上索引</b>点刷新再拉一次，或者确认网络通。</div></div>';
     renderPix(host);
     return;
   }
   var list = filteredCatalog();
+  setText('#discCount', list.length);
   if (!list.length) {
     host.innerHTML = '<div class="empty"><div class="ep"><b>没有匹配的模组</b>' +
       '换个词搜搜，或者清掉搜索框。</div></div>';
@@ -1174,11 +1173,20 @@ function renderUpdate() {
     start.textContent = u.busy ? '正在处理…' : (u.remoteVersion && u.remoteVersion !== u.localVersion
       ? '下载并注入 ' + u.remoteVersion : '下载并注入');
   }
+  setText('#gameVersion', u.localVersion || S.gameVersion || '—');
 }
 
 function updateCheck() {
   setText('#updPhase', '检查中');
   updateAppend('去官方站读版本（只下 3 小段）');
+  bridge('kmodUpdateCheck');
+}
+
+/** 设置里那一行「游戏更新」：点一下就去问官方，查到有新包自己跳页 */
+function checkGameUpdate() {
+  setText('#gameVersion', '检查中…');
+  updateAppend('去官方站读版本（只下 3 小段）');
+  toast('正在查官方版本…');
   bridge('kmodUpdateCheck');
 }
 
@@ -1227,6 +1235,7 @@ function updateOnProbe(json) {
   var d = parse(json, {});
   if (d.ok === false) {
     setText('#updPhase', '检查失败');
+    setText('#gameVersion', S.gameVersion || '—');
     updateAppend('检查失败：' + (d.error || '网络不通'));
     toast('检查不了：' + (d.error || ''));
     return;
@@ -1240,8 +1249,14 @@ function updateOnProbe(json) {
   updateAppend('官方 ' + (d.versionName || '?') + '（' + fmtBytes(d.size || 0) + '）' +
     '，本机 ' + (S.update.localVersion || '?'));
   renderUpdate();
-  if (d.versionName && d.versionName === S.update.localVersion) {
+  if (!d.versionName) return;
+  if (d.versionName === S.update.localVersion) {
+    setText('#gameVersion', d.versionName + ' · 已最新');
     toast('官方还是 ' + d.versionName + '，不用更新');
+  } else {
+    setText('#gameVersion', d.versionName + ' · 有新包');
+    toast('官方出新包 ' + d.versionName + '，去更新页');
+    go('update');
   }
 }
 
@@ -1301,9 +1316,11 @@ function updateOnError(json) {
    release 里的 payload.json 写着：小包地址 / sha256 / 要换哪些文件。
    端上的流水线是「下小包 → 用已装的包换文件 → testkey 重签 → 交给系统安装」，
    游戏数据一个字节都不动，所以几 MB 就够（见 RardsSelfUpdate.java）。
-   这里只管界面：检查结果、进度、弹窗、以及启动时的静默检查（12 小时一次）。
+
+   0.6.2 起不再单独占一页：检查更新就是设置里那一行「RARDS 更新」，进度长在同一块
+   盘子里。kmod 是内嵌的，所以更新 RARDS 就等于更新 kmod。
    ========================================================================= */
-var RADS_AUTO_CHECK_MS = 12 * 3600 * 1000;
+var RADS_AUTO_MS = 2 * 3600 * 1000;   // 被动检查：每次开应用查一次，之后每 2 小时一次
 
 function radsAppend(line) {
   var el = $('#radsLog');
@@ -1317,43 +1334,49 @@ function radsAppend(line) {
 function radsRender() {
   var r = S.rads || {};
   var p = r.payload || {};
-  setText('#radsLocal', r.local || S.rardsVersion || '—');
-  var remote = r.latest || '';
-  if (r.error) remote = '查不到';
-  else if (!remote) remote = r.phase === '检查' ? '检查中…' : '还没查';
-  setText('#radsRemote', remote);
-  var pkgEl = $('#radsPkg');
-  if (pkgEl) {
-    pkgEl.textContent = p.ok
-      ? (fmtBytes(p.zipSize || 0) + ' · ' + (p.fileCount || 0) + ' 个文件')
-      : '—';
-    // 底包版本放 title 里：这一行本来就窄，写出来会被截断
-    pkgEl.setAttribute('title', p.ok && p.base ? ('小包只适用于官方 ' + p.base) : '');
+  var local = r.local || S.rardsVersion || '—';
+  var ver = local;
+  if (r.checking) ver = '检查中…';
+  else if (!r.busy && !r.error && r.hasNew && r.latest) ver = local + ' → ' + r.latest;
+  else if (!r.busy && !r.error && r.latest) ver = local + ' · 已最新';
+  var verEl = $('#radsVer');
+  if (verEl) {
+    verEl.textContent = ver;
+    verEl.classList.toggle('on', !!(r.hasNew && !r.busy && !r.error));
+    verEl.classList.toggle('warn', !!(r.error && !r.busy));
+    // 小包大小这类细节放进 title：这一行本来就窄，写出来会被截断
+    verEl.setAttribute('title', p.ok
+      ? ('小包 ' + fmtBytes(p.zipSize || 0) + ' · ' + (p.fileCount || 0) + ' 个文件')
+      : '');
   }
-  setText('#radsState', r.busy ? (r.phase || '进行中') : (r.state || '还没查'));
+  var state = '—';
+  if (r.busy) state = r.phase || '进行中';
+  else if (r.checking) state = '检查中';
+  else if (r.error) state = '查不到';
+  else if (r.state) state = r.state;          // 安装失败 / 已交给系统安装器
+  else if (r.hasNew) state = '有新版本';
+  else if (r.latest) state = '已是最新';
+  setText('#radsState', state);
+  var stateEl = $('#radsState');
+  if (stateEl) stateEl.classList.toggle('warn', !!(r.error && !r.busy));
+
+  // 进度块：跑起来 / 出过错才露头；查一次是干净的就收回去
+  var box = $('#radsProg');
+  if (box) box.hidden = !(r.busy || r.prog);
   var bar = $('#radsBar');
   if (bar) bar.style.width = Math.max(0, Math.min(100, Number(r.percent || 0))) + '%';
   setText('#radsDetail', r.detail ||
     '只下几 MB 的差量包：换掉已装包里的 dex / 界面 / 资源，再重签安装。游戏数据一个字节都不动。');
-  var ready = !!r.hasNew && !r.busy && !!p.ok;
-  var run = $('#radsRun');
-  if (run) {
-    run.disabled = !ready;
-    run.classList.toggle('amber', ready);
-  }
-  var txt = $('#radsRunTxt');
-  if (txt) {
-    txt.textContent = r.busy ? '正在处理…'
-      : (r.hasNew ? ('更新到 ' + (r.latest || '新版')) : '已是最新');
-  }
+  var stop = $('#radsStop');
+  if (stop) stop.disabled = !r.busy;
 }
 
 function radsCheck(manual) {
   var r = S.rads = S.rads || {};
   if (r.busy || r.checking) return;
   r.checking = true;
-  r.phase = '检查';
-  r.detail = '读 GitHub release 和里面的 payload.json';
+  r.error = '';
+  r.prog = false;
   if (manual) {
     toast('正在检查…');
     radsAppend('检查发布源');
@@ -1361,25 +1384,30 @@ function radsCheck(manual) {
   radsRender();
   if (!bridge('radsCheck', !!manual)) {
     r.checking = false;
-    r.phase = '';
     r.error = '这个包没有接发布源（浏览器里预览也没有）';
-    r.state = '查不到';
     radsRender();
   }
 }
 
-function radsRun() {
+/** quiet=true 时不再确认一次（新版弹窗里点了「现在更新」） */
+function radsRun(quiet) {
   var r = S.rads || {};
   var p = r.payload || {};
-  if (!r.hasNew) { toast('先点「检查」看看有没有新版'); return; }
-  if (!p.ok) { toast('这个 release 没带小包，去下载页换整包'); return; }
-  if (!confirm('更新 RARDS ' + (r.local || '') + ' → ' + (r.latest || '') + '？\n' +
+  if (!r.hasNew) { toast('先点一下「RARDS 更新」查一查'); return; }
+  if (!p.ok) {
+    toast('这个 release 没带小包，去 release 页下整包');
+    bridge('openInBrowser', String(r.url || ''));
+    return;
+  }
+  if (!quiet && !confirm('更新 RARDS ' + (r.local || '') + ' → ' + (r.latest || '') + '？\n' +
     '· 下小包 ' + fmtBytes(p.zipSize || 0) + '（' + (p.fileCount || 0) + ' 个文件）\n' +
     '· 用已装的包换掉这些文件，testkey 重签（中途要 ≈2.6 GB 空闲）\n' +
     '· 游戏数据、模组、pak 都不动；系统会弹一次安装确认')) return;
   r.busy = true;
+  r.prog = true;
   r.percent = 0;
   r.phase = '准备';
+  r.error = '';
   r.detail = '开始：下载小包 → 换文件 → 签名 → 安装';
   radsAppend('开始更新到 ' + (r.latest || ''));
   radsRender();
@@ -1427,11 +1455,11 @@ function radsOnCheck(json) {
   r.payload = rel.payload || {};
   r.state = r.hasNew ? '有新版本' : '已是最新';
   r.percent = 0;
+  r.prog = false;
   r.detail = r.hasNew
     ? ('小包 ' + fmtBytes((r.payload || {}).zipSize || 0) + '，换 ' +
        ((r.payload || {}).fileCount || 0) + ' 个文件')
     : '已经是最新的了';
-  try { localStorage.setItem('rads.checkedAt', String(Date.now())); } catch (e) {}
   radsRender();
   if (r.hasNew) {
     radsAppend('发现新版 ' + r.latest + '（本版 ' + (r.local || '?') + '）');
@@ -1445,6 +1473,7 @@ function radsOnCheck(json) {
 function radsOnStage(phase, detail) {
   var r = S.rads = S.rads || {};
   r.busy = true;
+  r.prog = true;
   r.phase = phase || r.phase;
   r.detail = detail || r.detail;
   radsAppend((phase || '') + '：' + (detail || ''));
@@ -1454,6 +1483,7 @@ function radsOnStage(phase, detail) {
 function radsOnProgress(percent, phase, detail) {
   var r = S.rads = S.rads || {};
   r.busy = true;
+  r.prog = true;
   r.percent = percent < 0 ? (r.percent || 0) : percent;
   r.phase = phase || r.phase;
   r.detail = detail || r.detail;
@@ -1468,6 +1498,7 @@ function radsOnInstalled(json) {
   var d = parse(json, {});
   var r = S.rads = S.rads || {};
   r.busy = false;
+  r.prog = true;
   if (d.ok === false) {
     r.state = '安装失败';
     r.detail = d.error || '安装器没装成';
@@ -1479,6 +1510,8 @@ function radsOnInstalled(json) {
   r.percent = 100;
   r.state = '已交给系统安装器';
   r.hasNew = false;
+  // 装完这一版就是新版了：先把行里的版本号改成新的，省得重开前显示成「旧版 · 已最新」
+  r.local = r.latest || r.local;
   r.detail = d.message || '在系统弹窗里点「安装」即可';
   radsAppend('安装：' + (d.message || ''));
   radsRender();
@@ -1489,6 +1522,7 @@ function radsOnError(json) {
   var d = parse(json, {});
   var r = S.rads = S.rads || {};
   r.busy = false;
+  r.prog = true;
   r.state = '出错了';
   r.detail = d.error || '未知错误';
   radsAppend('出错：' + r.detail);
@@ -1496,7 +1530,7 @@ function radsOnError(json) {
   showError('RARDS 更新失败', r.detail, d.hint || r.detail, d.hint || '原来的版本没动，可以再试一次。');
 }
 
-/* ---- 新版弹窗（「只检测，然后弹页面」） ---- */
+/* ---- 新版弹窗（只检测，查到了才弹；说明优先用包里那份更新日志） ---- */
 
 function radsModalOpen() {
   var r = S.rads || {};
@@ -1504,11 +1538,15 @@ function radsModalOpen() {
   var skip = '';
   try { skip = localStorage.getItem('rads.skip') || ''; } catch (e) {}
   if (skip && skip === r.latest) return false;   // 点过「稍后」，这一版不再弹
+  var p = r.payload || {};
   setText('#radsModalTitle', 'RARDS ' + (r.latest || '') + ' 可用');
-  setText('#radsModalSub', '本版 ' + (r.local || '—') + ' → 上游 ' + (r.latest || '—') +
-    ((r.payload || {}).zipSize ? ' · 小包 ' + fmtBytes(r.payload.zipSize) : ''));
+  setText('#radsModalSub', '本版 ' + (r.local || '—') + ' → 新版 ' + (r.latest || '—') +
+    (p.zipSize ? ' · 小包 ' + fmtBytes(p.zipSize) : ''));
   var notes = $('#radsModalNotes');
-  if (notes) notes.textContent = r.notes || '（这个 release 没写说明）';
+  if (notes) {
+    // 更新日志里手写过这一版就用手写的；没有才退回 release 的说明
+    notes.textContent = changelogNotes(r.latest) || r.notes || '（这个版本还没写说明）';
+  }
   var box = $('#radsModal');
   if (box) box.classList.add('on');
   return true;
@@ -1519,74 +1557,118 @@ function radsModalClose() {
   if (box) box.classList.remove('on');
 }
 
-/** 启动时静默检查：12 小时一次，查到了才弹；查不到只写调试面板，不烦人 */
+/** 被动检查：每次打开应用查一次，之后每 2 小时一次；点过「稍后」的那版不再弹 */
 function radsAutoCheck() {
   if (!window.Android) return;      // 浏览器里预览：没有桥，查了也没用（别把演示数据冲掉）
-  var due = true;
-  try {
-    var at = Number(localStorage.getItem('rads.checkedAt') || 0);
-    due = !at || (Date.now() - at) > RADS_AUTO_CHECK_MS;
-  } catch (e) {}
-  if (!due) return;
-  setTimeout(function () { radsCheck(false); }, 2600);
+  setTimeout(function () { radsSoftCheck(); }, 2600);
+  setInterval(function () { radsSoftCheck(); }, RADS_AUTO_MS);
+}
+
+function radsSoftCheck() {
+  if (!window.Android) return;
+  var r = S.rads || {};
+  if (r.busy || r.checking) return;      // 正在更新 / 正在查，就别插一脚
+  var w = $('#welcome');
+  if (w && w.classList.contains('on')) {
+    // 开屏还开着：让人先看完免责声明再弹更新（4 秒后再看一次）
+    setTimeout(radsSoftCheck, 4000);
+    return;
+  }
+  radsCheck(false);
 }
 
 /* ============================================================================
-   更新日志（P2-3）
+   更新日志（P2-3 · 0.6.2 改成手写时间线）
+   ----------------------------------------------------------------------------
+   内容在 assets/changelog.json：出包时 build-ui.py 会把同一份 JSON 灌到下面
+   FALLBACK_CHANGELOG 那个占位里当兜底，好让浏览器预览也看到真数据；
+   真机上还是走 readAssetText 读 assets 里那份，两边是同一个文件。
    ========================================================================= */
-var FALLBACK_CHANGELOG = [
-  {
-    version: '0.6.1', date: '2026-12-05', title: 'RARDS 自己也能端内更新了',
-    items: [
-      'RARDS 自更新（P0-5）：只下几 MB 小包，换掉已装包里我们自己的文件再重签安装',
-      '只检测不偷装：有新版才弹「RARDS x.y.z 可用」，点「稍后」的那版不再弹',
-      '更新页拆成「RARDS 本体」和「游戏包（KARDS）」两块',
-      '游戏数据一个字节都不动：pak / libUnreal.so 原样搬'
-    ]
-  },
-  {
-    version: '0.6.0', date: '2026-12-05', title: 'PLAN 收尾',
-    items: [
-      '端内更新：手机上下官方包、注入、重签、安装，不用电脑',
-      '发现页：接 kmod 的模组索引，按 sha256 校验后安装',
-      '模组详情独立成页；冲突下钻、深度校验、两栏自适应',
-      'RARDS 自己的发布源接上（没配仓库时老实说查不了）'
-    ]
-  }
-];
+var FALLBACK_CHANGELOG = /*__CHANGELOG_JSON__*/[];
 
-function loadChangelog() {
-  var host = $('#changelogList');
-  if (!host) return;
-  if (S.changelog) { renderChangelog(); return; }
+/** 读一遍更新日志（带缓存）：真机读 assets，浏览器预览用灌进来的那份 */
+function changelogList() {
+  if (S.changelog && S.changelog.length) return S.changelog;
   var raw = null;
   try { if (window.Android && Android.readAssetText) raw = Android.readAssetText('changelog.json'); } catch (e) {}
   var data = parse(raw, null);
   S.changelog = (data && data.length) ? data : FALLBACK_CHANGELOG;
+  return S.changelog;
+}
+
+/** 某一版的条目：新版弹窗拿它当说明（手写的比 release 里那段顺眼） */
+function changelogOf(version) {
+  var want = String(version || '').replace(/^v/i, '').trim();
+  if (!want) return null;
+  var list = changelogList();
+  for (var i = 0; i < list.length; i++) {
+    if (String(list[i].version || '').replace(/^v/i, '').trim() === want) return list[i];
+  }
+  return null;
+}
+
+function changelogNotes(version) {
+  var rel = changelogOf(version);
+  if (!rel) return '';
+  var lines = [];
+  if (rel.title) lines.push('· ' + rel.title);
+  (rel.items || []).forEach(function (it) { lines.push('· ' + it); });
+  return lines.join('\n');
+}
+
+/** 更新日志里最新的那一版（设置里「更新日志」那一行显示它） */
+function changelogLatest() {
+  var list = changelogList();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].version) return 'V' + list[i].version;
+  }
+  return '—';
+}
+
+/** 2026-12-06 → 12月6日；早期横屏版本来就写「4月5日」，原样留着 */
+function changelogDate(text) {
+  var m = String(text || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return String(text || '');
+  return Number(m[2]) + '月' + Number(m[3]) + '日';
+}
+
+function loadChangelog() {
+  var host = $('#changelogList');
+  if (!host) return;
+  S.changelog = changelogList();
   renderChangelog();
 }
 
 function renderChangelog() {
   var host = $('#changelogList');
   if (!host) return;
-  var list = S.changelog || FALLBACK_CHANGELOG;
+  var list = S.changelog || changelogList();
   var html = '';
   list.forEach(function (rel, idx) {
-    html += '<section class="plate clog-rel' + (idx === 0 ? ' now' : '') + '">';
-    html += '<header class="plate-h"><span class="ph-k" data-pix="VERSION"></span>' +
-      '<b>V' + esc(rel.version) + '</b><span class="ph-r">' + esc(rel.date || '') + '</span></header>';
+    if (rel.section) {
+      html += '<h2 class="clog-sec">' + esc(rel.section) + '</h2>';
+      return;
+    }
+    html += '<article class="clog-rel' + (idx === 0 ? ' now' : '') + '">';
+    html += '<div class="clog-meta"><b>V' + esc(rel.version) + '</b>' +
+      (rel.date ? '<span>' + esc(changelogDate(rel.date)) + '</span>' : '') +
+      (rel.tag ? '<i>' + esc(rel.tag) + '</i>' : '') + '</div>';
     if (rel.title) html += '<p class="clog-title">' + esc(rel.title) + '</p>';
     html += '<ul class="clog-items">';
     (rel.items || []).forEach(function (it) { html += '<li>' + esc(it) + '</li>'; });
-    html += '</ul></section>';
+    html += '</ul></article>';
   });
   host.innerHTML = html;
-  renderPix(host);
+  var latest = '';
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].version) { latest = list[i].version; break; }
+  }
+  setText('#changelogVer', latest ? ('V' + latest) : '—');
 }
 
-/* kmod / RARDS 自更新：kmod 读 GitHub 的 latest release（release 标题里写着 loader 版本），
-   RARDS 的发布源在出包时由 tools/gen-build-config.py 写进 RardsBuild.RELEASE_API；
-   没配仓库时那一半只会老实说查不了（SelfUpdate.RARDS_API 为空）。 */
+/* kmod 上游检查（关于 → kmod 加载器）：读 GitHub 的 latest release（标题里写着 loader 版本）。
+   kmod 是内嵌在 RARDS 里的，所以上游有新 libkmod 也得等下一版 RARDS 出包 ——
+   这里只负责把「上游有了」说出来，不提供单独换 kmod 的入口。 */
 function selfUpdateResult(json) {
   var d = parse(json, {});
   if (d.ok === false) { toast('检查失败：' + (d.error || '网络不通')); return; }
@@ -1595,44 +1677,19 @@ function selfUpdateResult(json) {
   if (!k.ok) {
     setText('#kmodVersion', mine + ' · 查不到');
     toast('kmod 查不到：' + (k.error || ''));
-    dbg('kmod 更新检查失败: ' + (k.error || ''));
-  } else if (k.hasNew) {
-    setText('#kmodVersion', mine + ' · 上游 ' + (k.latest || '?'));
-    showError('kmod 有新版本',
+    dbg('kmod 上游检查失败: ' + (k.error || ''));
+    return;
+  }
+  if (k.hasNew) {
+    setText('#kmodVersion', mine + ' → ' + (k.latest || '?'));
+    showError('上游 kmod 有新版本',
       '本版 ' + mine + '，上游 ' + (k.latest || '?') + '（' + (k.title || k.tag || '') + '）',
       (k.notes || '（这个 release 没写说明）') + '\n\n' + (k.url || ''),
-      '换 kmod 要重新出包：把新的 libkmod*.so 放进 third_party/kmod/<版本>/ 再 build。',
-      { stamp: 'UPDATE', url: k.url || '' });
+      'kmod 是内嵌的：等下一版 RARDS 出包就会带上，更新 RARDS 即可。',
+      { stamp: 'KMOD', url: k.url || '' });
   } else {
     setText('#kmodVersion', mine + ' · 最新');
     toast('kmod 已是最新（' + (k.latest || mine) + '）');
-  }
-
-  // RARDS 自己那一半（P2-3 → P0-5）：只负责把「有新版本」这件事说出来，
-  // 真正的下载 / 换文件 / 安装都在更新页（小包流水线）。
-  var rr = d.rardsRelease || null;
-  var rv = d.rards || S.rardsVersion || '?';
-  if (!d.rardsSource) {
-    dbg('RARDS ' + rv + '：没有发布源，自更新查不了');
-    return;
-  }
-  if (!rr || !rr.ok) {
-    dbg('RARDS 检查失败: ' + ((rr && rr.error) || ''));
-    return;
-  }
-  if (rr.hasNew) {
-    S.rads = S.rads || {};
-    S.rads.latest = rr.latest || rr.tag || '';
-    S.rads.hasNew = true;
-    S.rads.notes = rr.notes || '';
-    S.rads.url = rr.url || '';
-    S.rads.state = '有新版本';
-    go('update');
-    radsRender();
-    toast('RARDS 有新版本 ' + (rr.latest || '') + '，去更新页');
-    radsCheck(false);
-  } else {
-    dbg('RARDS ' + rv + ' 已是最新（' + (rr.latest || '') + '）');
   }
 }
 
@@ -1882,8 +1939,6 @@ function bindEvents() {
   }
 
   /* 发现页 */
-  var discBtn = $('#modsDiscover');
-  if (discBtn) discBtn.addEventListener('click', function () { go('discover'); });
   var discRefresh = $('#discoverRefresh');
   if (discRefresh) discRefresh.addEventListener('click', function () { loadCatalog(true); });
   var discSearch = $('#discoverSearch');
@@ -1941,13 +1996,27 @@ function bindEvents() {
     if (q.length) toast('隔离中：' + q.join('、'));
     else toast('没有被隔离的模组');
   });
-  // 游戏本体：进端内更新页（检查 / 下载 / 注入 / 安装都在那一页）
+  // 更新：两个按钮，各一点（RARDS 本体含 kmod / 游戏本体）
+  var cr = $('#setCheckRads');
+  if (cr) cr.addEventListener('click', function () { radsCheck(true); });
   var cg = $('#setCheckGame');
-  if (cg) cg.addEventListener('click', function () { go('update'); });
-  var ck = $('#setCheckKmod');
-  if (ck) ck.addEventListener('click', function () { bridge('checkSelfUpdate'); toast('正在检查…'); });
+  if (cg) cg.addEventListener('click', checkGameUpdate);
+  // kmod 内嵌在包里：点它只是问一句上游，不单独换
+  var ak = $('#aboutKmodRow');
+  if (ak) ak.addEventListener('click', function () {
+    toast('正在问上游 kmod…');
+    bridge('checkSelfUpdate');
+  });
   var scl = $('#setChangelog');
   if (scl) scl.addEventListener('click', function () { go('changelog'); });
+  var sap = $('#setAuthorPage');
+  if (sap) sap.addEventListener('click', function () {
+    bridge('openInBrowser', 'https://space.bilibili.com/3546971308559129');
+  });
+  var srp = $('#setRepo');
+  if (srp) srp.addEventListener('click', function () {
+    bridge('openInBrowser', 'https://github.com/Xuewu-awa/Rards');
+  });
 
   /* 更新页 */
   var uc = $('#updCheck');
@@ -1959,11 +2028,7 @@ function bindEvents() {
   var ucl = $('#updClean');
   if (ucl) ucl.addEventListener('click', updateClean);
 
-  /* RARDS 本体（小包） */
-  var rc = $('#radsCheck');
-  if (rc) rc.addEventListener('click', function () { radsCheck(true); });
-  var rr = $('#radsRun');
-  if (rr) rr.addEventListener('click', radsRun);
+  /* RARDS 本体（小包）：入口在设置那一行，这里只管进度块里的取消和弹窗 */
   var rs = $('#radsStop');
   if (rs) rs.addEventListener('click', radsStop);
   var rmx = $('#radsModalX');
@@ -1986,10 +2051,10 @@ function bindEvents() {
       radsModalClose();
       return;
     }
-    // now：关弹窗 → 进更新页 → 直接开始
+    // now：关弹窗 → 回设置（进度就在那一行下面）→ 直接开始，不再确认一遍
     radsModalClose();
-    go('update');
-    radsRun();
+    go('settings');
+    radsRun(true);
   });
 
   /* 首页崩溃卡 / 日志里的崩溃卡 */
@@ -2150,7 +2215,7 @@ function demoSeed(q) {
   if (q.indexOf('open') >= 0) S.detailKey = 'm:card_art';
 
   applyInfo(JSON.stringify({
-    version: '2.0.0', kmodVersion: '0.4.1', gameVersion: '1.61.27596',
+    version: '2.0.0', rardsVersion: '0.6.1', kmodVersion: '0.4.1', gameVersion: '1.61.27596',
     modsDir: '/sdcard/Android/media/com.xuewu.xards/kmod/mods'
   }));
   setTimeout(function () { var b = $('#boot'); if (b) b.style.display = 'none'; }, 30);
@@ -2255,6 +2320,23 @@ function demoSeed(q) {
       }));
       if (q.indexOf('nomodal') >= 0) radsModalClose();
     }, 120);
+  }
+
+  if (q.indexOf('radsrun') >= 0) {
+    // 截图用：假装小包正在下（进度就长在设置那一行下面）
+    setTimeout(function () {
+      radsOnStage('下载小包', 'RARDS-payload-0.6.2.zip（512 KB，3 个文件）');
+      radsOnProgress(46, '下载小包', '0.23 / 0.50 MB');
+    }, 260);
+  }
+
+  // 截图用：把当前页滚到第 N 像素（页面本身是内部滚动的，截不到下半截）
+  var sc = q.match(/scroll=(\d+)/);
+  if (sc) {
+    setTimeout(function () {
+      var p = document.querySelector('.page.on');
+      if (p) p.scrollTop = Number(sc[1]);
+    }, 400);
   }
 
   if (q.indexOf('sheet') >= 0) {
@@ -2409,10 +2491,14 @@ function selftest() {
     window.Android = savedAndroid;
     ok('resume-refreshes', bridged.join(',') === 'list,status,crash');
 
+    // 底栏：五个窗口（发现 0.6.2 起进底栏，不再藏在模组页里）
+    ok('dock-five', document.querySelectorAll('.dock .tab').length === 5);
+
     // 发现页（P1-5）：演示索引已经灌进来了，搜索框要能过滤
-    go('discover');
-    ok('discover-tab', S.tab === 'discover');
+    document.querySelector('.tab[data-tab="discover"]').click();
+    ok('discover-tab', S.tab === 'discover' && document.querySelector('#page-discover').classList.contains('on'));
     ok('discover-cards', document.querySelectorAll('#discoverList .mod.disc').length >= 2);
+    ok('discover-count', document.querySelector('#discCount').textContent === '2');
     var ds = document.querySelector('#discoverSearch');
     ds.value = 'genshin';
     ds.dispatchEvent(new Event('input'));
@@ -2420,17 +2506,23 @@ function selftest() {
     ds.value = '';
     ds.dispatchEvent(new Event('input'));
 
-    // 更新页（P0-3）：探测结果 / 进度条
+    // 更新页（P0-3）：只剩游戏那条路（RARDS 小包 0.6.2 起在设置里就地更）
     go('update');
     ok('update-tab', S.tab === 'update');
+    ok('update-no-rads-plate', document.querySelector('#radsPlate') === null);
     updateOnProbe(JSON.stringify({
       ok: true, versionName: '1.62.28000', versionCode: 2800, size: 1234567, etag: 'x'
     }));
     ok('update-probe', /1\.62/.test(document.querySelector('#updRemote').textContent));
+    ok('game-row-new-pkg', /1\.62/.test(document.querySelector('#gameVersion').textContent));
     updateOnProgress(42, '下载', '600 / 1200 MB');
     ok('update-progress', /42%/.test(document.querySelector('#updBar').style.width));
 
-    // RARDS 本体（小包，P0-5）：检查结果 / 小包信息 / 新版弹窗 / 进度
+    // 设置里的两个一键检查（0.6.2）：RARDS 本体 + 游戏
+    go('settings');
+    ok('settings-two-checks', !!document.querySelector('#setCheckRads') &&
+      !!document.querySelector('#setCheckGame') && document.querySelector('#setCheckKmod') === null);
+    ok('rads-prog-hidden', document.querySelector('#radsProg').hidden === true);
     try { localStorage.removeItem('rads.skip'); } catch (e) {}
     radsOnCheck(JSON.stringify({
       ok: true, local: '0.6.1', manual: true,
@@ -2438,27 +2530,43 @@ function selftest() {
       release: {
         ok: true, tag: 'v0.6.2', latest: '0.6.2', hasNew: true,
         url: 'https://github.com/Xuewu-awa/Rards/releases/tag/v0.6.2',
-        notes: '· 小包更新\n· 换了界面',
+        notes: '· release 里的说明（包里有手写日志时不用它）',
         payload: {
           ok: true, version: '0.6.2', base: '1.61.27596',
           zipName: 'RARDS-payload-0.6.2.zip', zipSize: 524288, fileCount: 6, bytes: 1258291
         }
       }
     }));
-    ok('rads-latest', /0\.6\.2/.test(document.querySelector('#radsRemote').textContent));
-    ok('rads-pkg', /6 个文件/.test(document.querySelector('#radsPkg').textContent));
-    ok('rads-run-enabled', document.querySelector('#radsRun').disabled === false);
+    ok('rads-latest', /0\.6\.1 → 0\.6\.2/.test(document.querySelector('#radsVer').textContent));
+    ok('rads-state', document.querySelector('#radsState').textContent === '有新版本');
     ok('rads-modal', document.querySelector('#radsModal').classList.contains('on'));
+    ok('rads-notes-local', /界面减法/.test(document.querySelector('#radsModalNotes').textContent));
     document.querySelector('#radsModal [data-rads="later"]').click();
     ok('rads-modal-later', !document.querySelector('#radsModal').classList.contains('on'));
+    // 再查一次（「稍后」只挡弹窗，不挡检查），然后从弹窗点「现在更新」→ 进度就地长在设置里
+    radsOnCheck(JSON.stringify({
+      ok: true, local: '0.6.1', manual: true,
+      release: {
+        ok: true, tag: 'v0.6.2', latest: '0.6.2', hasNew: true,
+        payload: { ok: true, version: '0.6.2', zipSize: 524288, fileCount: 6 }
+      }
+    }));
+    ok('rads-modal-skipped', !document.querySelector('#radsModal').classList.contains('on'));
+    document.querySelector('#radsModal [data-rads="now"]').click();
+    ok('rads-inline-progress', document.querySelector('#radsProg').hidden === false);
     radsOnProgress(40, '下载小包', '0.2 / 0.5 MB');
     ok('rads-progress', /40%/.test(document.querySelector('#radsBar').style.width));
     radsOnInstalled(JSON.stringify({ ok: true, message: '在系统弹窗里点「安装」' }));
     ok('rads-installed', S.rads.busy === false && S.rads.percent === 100);
 
-    // 更新日志页（P2-3）
+    // 关于 / 制作组 / 更新日志（0.6.2）
+    ok('credits-rows', !!document.querySelector('#setAuthorPage') && !!document.querySelector('#setRepo') &&
+      !!document.querySelector('#aboutKmodRow'));
     go('changelog');
-    ok('changelog-page', document.querySelectorAll('#changelogList .clog-rel').length >= 1);
+    ok('changelog-page', document.querySelectorAll('#changelogList .clog-rel').length >= 5);
+    ok('changelog-old-section', document.querySelectorAll('#changelogList .clog-sec').length === 1);
+    ok('changelog-date-cn', /12月6日/.test(document.querySelector('#changelogList').textContent));
+    ok('changelog-row', /V0\.6\.2/.test(document.querySelector('#changelogVer').textContent));
 
     ok('pixel-brand', document.querySelectorAll('.brand-txt svg').length >= 1);
     ok('pixel-number', document.querySelectorAll('#page-mods .ph-num svg').length === 1);

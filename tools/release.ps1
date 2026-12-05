@@ -134,7 +134,8 @@ $sumLines | Set-Content -Path $sums -Encoding ASCII
 $payloadNote = if ($payloadZip) {
     @(
         '',
-        '**端内更新（推荐）**：装 0.6.0 及以后的版本，直接在应用里「设置 → 检查更新 → 更新 RARDS」，',
+        '**端内更新（推荐）**：装 0.6.0 及以后的版本，在应用里 **设置 →「RARDS 更新」** 点一下就知道有没有新版',
+        '（每次打开应用会自己查一次，之后每 2 小时一次）；有新版本才弹纸片，点「现在更新」后',
         "只下 $(Split-Path $payloadZip -Leaf)（$([math]::Round((Get-Item $payloadZip).Length / 1KB, 1)) KB），换掉我们自己的几 MB 文件再重签，游戏数据不动。",
         '',
         '**完整包**：第一次安装 / 换底包时用。'

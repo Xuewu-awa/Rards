@@ -1,18 +1,17 @@
-# 真机测试清单（Niko OS 界面 · 0.6.1）
+# 真机测试清单（Niko OS 界面 · 0.6.2）
 
-产物：`out/RARDS-0.6.1.apk`（**官方 1.61.27596 原包** → `tools/inject.py` 注入 → RARDS 启动器 +
+产物：`out/RARDS-0.6.2.apk`（**官方 1.61.27596 原包** → `tools/inject.py` 注入 → RARDS 启动器 +
 kmod 0.4.1 + 端内注入器，约 1229 MB，AOSP testkey 重签）。底包是官方包，不是以前那个渠道包。
 
 > 0.6 新增的几页（模组详情 / 发现 / 游戏更新 / 更新日志）在下面「五·五」一节；
-> 0.6.1 的 RARDS 小包自更新在「五·七」；其余流程和 0.5 一样，按原来的清单走。
+> RARDS 小包自更新（0.6.2 起在设置里就地更）在「五·七」；其余流程和 0.5 一样，按原来的清单走。
 
 这一版还换了**底包**：以前是同一个版本号的渠道分发包（带原生登录壳 / Appsflyer / `video.mp4`），
 现在从官方 `kards.apk` 出包（多出来的东西全没了，`classes.dex` 也回到官方原样）。
 
-代码上改了三块：`assets/manager.html`（详情 / 发现 / 更新 / 更新日志 / 两栏）、
-`classes2.dex`（端内注入 + 发现 + 深度校验 + 清死代码）、
+代码上改了三块：`assets/manager.html`（设置里两个检查按钮 / 发现进底栏 / 制作组 / 手写更新日志）、
+`classes2.dex`（端内注入 + 发现 + 小包自更新 + 深度校验）、
 `AndroidManifest.xml`（装权限 + 允许转屏 + 启动器 configChanges）。
-游戏行为不变。
 
 拆进程以后，桌面图标仍然是 `ModManagerActivity`，但它跑在 `:launcher` 进程；点「进入游戏」会先起
 主进程里的 `BootstrapActivity`（在那里把 kmod 装进游戏进程），再拉游戏的 `SplashActivity`。
@@ -32,7 +31,7 @@ python tools/build-ui.py
 ## 安装
 
 ```bash
-adb install -r out/RARDS-0.6.1.apk
+adb install -r out/RARDS-0.6.2.apk
 ```
 
 签名和上一版一致，覆盖安装即可，应用数据保留。
@@ -52,9 +51,9 @@ adb install -r out/RARDS-0.6.1.apk
 
 ---
 
-## 二、四个窗口逐个点
+## 二、五个窗口逐个点
 
-底栏：首页 / 模组 / 日志 / 设置。当前窗口的图标是提灯黄，顶部有一条小灯芯。
+底栏：首页 / 模组 / 发现 / 日志 / 设置。当前窗口的图标是提灯黄，顶部有一条小灯芯。
 
 ### 首页
 
@@ -265,9 +264,10 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 
 ---
 
-## 五·五、0.6 新增的四个子页
+## 五·五、0.6 新增的几页（0.6.2 调整过入口）
 
-底栏仍然四格；这四个是子页，左上角返回按钮回父页。
+底栏现在是**五格**：首页 / 模组 / 发现 / 日志 / 设置。详情、游戏更新、更新日志是子页，
+左上角返回按钮回父页（发现从 0.6.2 起是底栏第三个窗口，不再是子页）。
 
 ### 模组详情（P2-1）
 
@@ -294,22 +294,24 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 | 加密 pak | 「索引加密，只能校验索引哈希」，不误报 |
 | 文件索引认不出来 | 老实说「这个包的文件索引格式没认出来，只校验了索引哈希」 |
 
-### 发现（P1-5）
+### 发现（P1-5，0.6.2 起是底栏第三个窗口）
 
-模组页上方「发现新模组」进入；右上角刷新重新拉索引。
+进窗口就自动拉 `kmod-index`；右上角刷新重新拉（fresh，不吃 10 分钟缓存）。
 
 | 检查点 | 期望 |
 |---|---|
-| 首次进入 | 自动拉 `kmod-index`，状态行显示「模组索引 N 个」 |
+| 首次进入 | 自动拉索引，状态行显示「模组索引 N 个」；标题旁边的小数字是条数 |
+| 线路兜底 | 直连 `raw.githubusercontent.com` 不通时依次换 jsDelivr → gh-proxy；三条都不通才「拉不到索引：直连：…；jsDelivr：…；代理：…」 |
 | 搜索 | 输名字 / 作者 / 说明能过滤；清空恢复 |
 | 已装的模组 | 显示「已装 · 亮」；索引版本比本地新才出现「更新」 |
 | 安装 | 确认后下载，状态行显示百分比；sha256 不对会报错、不安装 |
-| 装完 | Toast「装好了」，模组页多一张卡，发现页按钮变成「已装」 |
-| 网络不通 | 状态行说明拉不到索引，不崩 |
+| 装完 | Toast「装好了」，模组窗口多一张卡，发现页徽标变成「已装」 |
+| 网络不通 | 状态行说明拉不到索引，不崩；点刷新还能重试 |
 
 ### 游戏更新 / 端内注入（P0-3）
 
-设置 →「游戏本体」进入。
+**设置 →「游戏更新」**那一行点一下就去问官方：已是最新只弹一句 Toast；有新包自动跳这一页
+（这一页在 0.6.2 只负责游戏包，RARDS 自己的更新在设置里就地更）。
 
 | 检查点 | 期望 |
 |---|---|
@@ -323,26 +325,38 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 | 安装 | 第一次会跳系统「允许安装未知应用」，授权后回来再点；系统安装器弹出确认 |
 | 装完 | RARDS 变成新版本，模组 / pak / 日志都在；`update/` 里的临时包下次启动清掉 |
 | 失败 | 打印单里说清哪一步失败；原安装不动，可以重试 |
-| 没有签名钥匙 | 更新页显示「没有签名钥匙」，「下载并注入」是灰的 |
+| 没有签名钥匙 | 「游戏包」右上角显示「没有签名钥匙」，「下载并注入」是灰的 |
 
 > 命令行核对：装完以后 `aapt2 dump badging` 的 `versionName` 应该变成官方新版本，
 > 包名还是 `com.xuewu.xards`，`apksigner verify` 的证书 SHA-256 还是
 > `a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`。
 
-### 更新日志（P2-3）
+### 更新日志（P2-3，0.6.2 改成手写时间线）
 
 | 检查点 | 期望 |
 |---|---|
-| 设置 →「更新日志」 | 按版本倒序列出；最新一版有高亮边 |
-| 内容 | 和 `CHANGELOG.md` / `assets/changelog.json` 一致 |
+| 设置 →「更新日志」 | 左边一条时间线，按版本倒序（V0.6.2 → 早期 V0.2 test） |
+| 每一条 | 一行 `Vx.y.z · 日期 · 稳定版/测试版`，下面几条改动；最新一版是亮点 |
+| 早期横屏版 | 中间有一条「早期横屏版（V0.2 – V0.4）」分隔，日期是「4月5日」这种写法 |
+| 内容 | 和 `assets/changelog.json` / `CHANGELOG.md` 一致；不读 GitHub |
+| 设置里那行 | 「更新日志」右边的版本号等于 `changelog.json` 里最新的那一版 |
 | 老版本兼容 | 读不到 `changelog.json` 时用内置兜底，不白屏 |
+
+### 关于 / 制作组（0.6.2）
+
+| 检查点 | 期望 |
+|---|---|
+| 关于 | RARDS（`V0.6.2 · 1.61.27596`）、kmod 加载器、游戏版本都在 |
+| kmod 加载器那一行 | 点一下提示「正在问上游 kmod…」，网络通就 Toast / 打印单说上游最新版 |
+| 制作组 | 制作 / UI：氧化铜依旧CuO；作者主页：bilibili（点了跳浏览器）；特别感谢：大道理怪；开源地址：GitHub |
+| 按钮 | 作者主页 / 开源地址点了都开浏览器，不白屏、不崩 |
 
 ### 两栏 / 横屏（P2-2）
 
 | 检查点 | 期望 |
 |---|---|
 | 手机竖屏 | 和以前一样单栏 |
-| 手机横屏 / 平板 | 模组、发现两列卡片；设置、更新日志两栏；详情左信息右动作 |
+| 手机横屏 / 平板 | 模组、发现两列卡片；设置、详情两栏；更新日志单列时间线（别拉太宽） |
 | 旋转 | 界面不重建（`configChanges`），当前页和滚动位置不跳 |
 | 底栏 | 宽屏上收窄居中，不横贯整块屏幕 |
 | 任何宽度 | 不出现横向滚动 |
@@ -366,39 +380,42 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 
 ---
 
-## 五·七、RARDS 小包自更新（0.6.1 / P0-5）
+## 五·七、RARDS 小包自更新（0.6.1 起 / 0.6.2 改进设置里）
 
-两条更新路别搞混：**RARDS 本体**只换我们自己的几 MB 文件，**游戏包**才碰那 1.2 GB。
+两条更新路别搞混：**RARDS 更新**只换我们自己的几 MB 文件（kmod 也内嵌在里面，跟着一起换），
+**游戏更新**才碰那 1.2 GB。0.6.2 起检查更新就是设置里那两行，不再单独占一页。
 桌面上能验的部分已经验过（见本节末尾），真机要补的是「系统安装器 + 真实网络」。
 
-### 检查 → 弹窗
+### 设置里那两行（0.6.2）
 
 | 检查点 | 期望 |
 |---|---|
-| 冷启动（12 小时内没查过） | 2–3 秒后静默检查；没有新版就什么都不弹（不打扰） |
-| 有新版 | 弹「RARDS x.y.z 可用」纸片：本版 → 上游、小包大小、release 说明 |
-| 点「稍后」 | 弹窗关掉，这一版不再弹（重开也不弹）；下一版还会弹 |
-| 点「下载页」 | 跳到浏览器打开 release 页 |
-| 点「现在更新」 | 关弹窗 → 进更新页 → 直接开始下载小包 |
-| 设置 →「检查更新」 | 进更新页；「RARDS 本体」一块显示本版 / 最新 / 小包 |
+| 设置 →「更新」 | 只有两行：「RARDS 更新」（右边是当前版本，如 `0.6.2`）和「游戏更新」（右边是游戏版本） |
+| 点「RARDS 更新」 | Toast「正在检查…」→ 有新版本时版本号变成 `0.6.2 → 0.6.3`，并弹纸片 |
+| 没有新版 | 版本号后面跟「· 已最新」，Toast「RARDS 已是最新（x.y.z）」 |
+| 检查失败 | 版本号还在，右上角写「查不到」；不假装已是最新 |
+| 点「游戏更新」 | 直接问官方版本；已是最新只 Toast，有新包才自动跳「游戏更新」页 |
+| 冷启动 | 2–3 秒后静默查一次，之后**每 2 小时**一次；没新版什么都不弹 |
+| 开屏还开着 | 先不查，等免责声明关掉再查（不会盖在开屏上） |
+| 点「稍后」 | 这一版不再弹（重开也不弹）；下一版还会弹 |
 
-### 更新页（RARDS 本体）
-
-| 检查点 | 期望 |
-|---|---|
-| 点「检查」 | 状态「检查中」→ 显示发布源版本；已是最新会 Toast「RARDS 已是最新」 |
-| 小包一行 | 「0.5 MB · 3 个文件 · 底包 1.61.27596」 |
-| 没有新版 | 「更新到 …」按钮是灰的，写「已是最新」 |
-| 没配发布源 / 仓库没发 release | 状态「查不到」+ 一行原因（不假装已是最新） |
-| 网络不通 | 只 Toast / 日志提示，不崩 |
-
-### 下载 + 换文件 + 安装
+### 新版纸片
 
 | 检查点 | 期望 |
 |---|---|
-| 点「更新 RARDS」 | 确认框写清：下多少、要 ≈2.6 GB 空闲、游戏数据不动 |
+| 有新版 | 「RARDS x.y.z 可用」：本版 → 新版、小包大小 |
+| 说明 | 优先用 `assets/changelog.json` 里这一版的条目（手写的）；没有才退回 release 说明 |
+| 点「下载页」 | 浏览器打开 release 页 |
+| 点「现在更新」 | 关弹窗、回设置页，**进度就地长在那一行下面**（不再跳页），直接开始 |
+| 点「稍后」 | 弹窗关掉，这一版不再弹 |
+
+### 下载 + 换文件 + 安装（进度在设置那块盘子里）
+
+| 检查点 | 期望 |
+|---|---|
+| 进度块 | 出现进度条、一行细节（`下载小包 46% · 0.23 / 0.50 MB`）、取消按钮、日志尾 |
 | 空间不够 | 立刻报「要 ≈2.6 GB，现在只剩 …」，不开始下载 |
-| 下载小包 | 进度条走完（几 MB，几秒），日志里有「下载小包」 |
+| 下载小包 | 0.5 MB 左右，一两秒；日志里有「下载小包」 |
 | 换文件 | 日志「换文件 0% → 99%」，1.2 GB 走磁盘速度（十几秒到一分钟） |
 | 签名 + 验证 | 日志「签名」「验证」；失败会说清是哪一步 |
 | 安装 | 系统安装器弹确认（第一次要允许「安装未知应用」）→ 点安装 |
@@ -406,6 +423,7 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 | 取消 | 下载中点了马上停；换文件中点了这一步走完就停，不留半截包 |
 | 底包对不上 | 明确报「小包是给官方 X 底包的，你现在是 Y：请改用完整包」，不硬换 |
 | 失败回滚 | 原安装一个字节不动；`update/` 里的小包留着，重试不用再下 |
+| 关掉再进 | 失败原因还留在进度块里（`查不到` / `出错了` + 日志尾） |
 
 ### 桌面上已经验过的（不用真机）
 
@@ -413,22 +431,24 @@ adb shell "printf 'this is not lua(' > /sdcard/Android/media/com.xuewu.xards/kmo
 # 小包单元测试（合成包：换 / 加 / 删 / 对齐 / 校验 / 4 种失败路径，25 条）
 java -cp "temp\paytest;build\javac;<apksigner.jar>" com.xuewu.xards.PayloadTest
 
-# 真包端到端：0.6.0 + 小包 → 和整包 0.6.1 逐条目一致（名字 / 大小 / CRC）
+# 真包端到端：0.6.1 + 小包 → 和整包 0.6.2 逐条目一致（名字 / 大小 / CRC）
 java -cp "temp\paytest;build\javac;<apksigner.jar>" com.xuewu.xards.PayloadTest `
-  --base out/RARDS-0.6.0.apk --payload out/payload/RARDS-payload-0.6.1.zip `
-  --out temp/paytest/RARDS-self-0.6.1.apk --compare out/RARDS-0.6.1.apk
+  --base out/RARDS-0.6.2.apk --payload out/payload/RARDS-payload-0.6.2.zip `
+  --out temp/paytest/RARDS-self-0.6.2.apk --compare out/RARDS-0.6.2.apk
 ```
 
-实测：**6 秒左右**把 0.6.0 换成 0.6.1（换了 3 个文件：`classes2.dex` / `assets/manager.html` /
-`assets/changelog.json`），产物和整包 `compare-same-bytes` 全绿，`apksigner verify` 通过。
+实测：**7.9 秒**把 0.6.1 换成 0.6.2（换了 4 个文件：`classes2.dex` / `assets/manager.html` /
+`assets/changelog.json` / `assets/text`，加 0 个、删 0 个），小包 532.1 KB，产物和整包
+`compare-same-bytes` 全绿，`apksigner verify` 通过（v3）。
 手机上还要多过一关：`PackageInstaller` 的签名 / versionCode 检查（真机那几条在上面）。
 
-线上 release 也验过（v0.6.1 已发，`LiveCheck` 15 条断言全 PASS）：
+线上 release 也验过（v0.6.1 发布时 `LiveCheck` 15 条断言全 PASS；发新版把 `--base` / `--compare`
+换成新版本再跑一遍）：
 
 ```powershell
 javac -encoding UTF-8 -nowarn -cp "build\javac;<apksigner.jar>;<android.jar>" -d temp\live tools\javatest\LiveCheck.java
 java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.LiveCheck `
-  --base out/RARDS-0.6.0.apk --compare out/RARDS-0.6.1.apk
+  --base out/RARDS-0.6.2.apk --compare out/RARDS-0.6.2.apk
 ```
 
 它走的是端上同一份代码：`releases/latest` → `payload.json` → 下小包 → 换文件 + 重签 →
@@ -441,9 +461,9 @@ java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.L
 | 现象 | 关键信息 |
 |---|---|
 | 进游戏没变化 | `adb logcat -s ModManager:V` 找 `kmod: libkmod.so 已加载（游戏进程 com.xuewu.xards）` |
-| 报 `UnsatisfiedLinkError` | `.so` 没进 APK 或 ABI 不对：`unzip -l out/RARDS-0.6.1.apk \| grep libkmod` |
+| 报 `UnsatisfiedLinkError` | `.so` 没进 APK 或 ABI 不对：`unzip -l out/RARDS-0.6.2.apk \| grep libkmod` |
 | 加载了但游戏里没 Mods 标签 | `kmod.log` 里有没有 `this game build is not supported` |
-| **游戏崩了还是掉桌面** | `adb shell "ps -A \| grep xuewu"` 里有没有 `:launcher`；没有就是清单没拆进程（`aapt2 dump xmltree --file AndroidManifest.xml out/RARDS-0.6.1.apk \| grep process`） |
+| **游戏崩了还是掉桌面** | `adb shell "ps -A \| grep xuewu"` 里有没有 `:launcher`；没有就是清单没拆进程（`aapt2 dump xmltree --file AndroidManifest.xml out/RARDS-0.6.2.apk \| grep process`） |
 | 点「进入游戏」没反应 / 报 `ActivityNotFound` | 清单里缺 `com.xuewu.xards.BootstrapActivity`（`tools/patch-manifest.py` 应该在出包时插进去） |
 | 进了游戏但 kmod 没加载 | 看 `BootstrapActivity` 有没有跑：`adb logcat -s ModManager:V \| grep bootstrap` |
 | **RARDS 自己闪退** | `adb pull /sdcard/Android/media/com.xuewu.xards/kmod/logs/app-crash.log`（含完整栈）；导出日志里也会带 |
@@ -457,7 +477,7 @@ java -cp "temp\live;build\javac;<apksigner.jar>;<android.jar>" com.xuewu.xards.L
 | 像素字没出来 | 看是不是 `.pix` 的 `data-pix` 拼错；`tools/build-ui.py` 会做 id 自检，但不会查 `data-pix` |
 | 模组装进去但游戏里没有 | 文件名必须以 `.kmod` 结尾（kmod 只扫这个后缀），且包里 `mod.json` 的 `id` 要合法 |
 
-界面自检（无头 Edge，38 条）：
+界面自检（无头 Edge，50 条）：
 
 ```powershell
 python tools/build-ui.py

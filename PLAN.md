@@ -1,6 +1,7 @@
 # RARDS 待办 / 收尾记录
 
-> **2026-12-05：PLAN 里的项目做完了，0.6.0 出包；当天追加 P0-5（RARDS 小包自更新）→ 0.6.1。**
+> **2026-12-05：PLAN 里的项目做完了，0.6.0 出包；当天追加 P0-5（RARDS 小包自更新）→ 0.6.1。
+> 2026-12-06：按用户挑刺把检查更新收回设置里、发现进底栏、关于加制作组、更新日志改手写 → 0.6.2。**
 > 这份文件现在只留三样东西：做完的清单（含落在哪、怎么验的）、**只能在真机上确认的几项**、
 > 以及踩过的坑和关键格式（附录 A/B/C，改代码前值得先看）。
 
@@ -26,6 +27,31 @@ RARDS 更新我们只检测、弹页面，用户点了才弄一个新的安装�
 - **换文件不重压**：`addAs` 沿用已装包里那一条的压缩方式 / 时间戳，否则 `.so` 变成 deflate
   就不再是页面边界，`extractNativeLibs=false` 的包装不上。
 - **游戏包那条路没动**：官方强制更新的处理方式维持「下 1.2 GB → 注入 → 重签 → 安装」。
+
+---
+
+## 0.5. 0.6.2：按用户挑刺重排界面
+
+用户原话：「你给检查更新额外做了一个这个界面，我感觉非常没必要 —— 设置界面就已经有两个可以检查
+更新的地方，应该是 kmod、应该是游戏本体。kmod 我们是捆绑 rards，两个是合为一体的，更新 rards
+同时也会更新 kmod。保留之前两个按钮，一键检查更新，多简洁明了。然后被动更新：每次打开应用检查
+更新（每两个小时检查一次）。其次就是没有模组发现界面。……关于界面加个关于制作组，可以参考旧版本
+（远古版本）的内容；更新日志不要直接用 Gh 的，可以参考旧版本的更新日志板块。」
+
+| 改动 | 落在哪 | 怎么验的 |
+|---|---|---|
+| 删掉「更新」页上的 RARDS 那一块，检查更新回到设置里两行（「RARDS 更新」= 本体 + 内嵌 kmod；「游戏更新」= KARDS 官方包） | `ui/app.html` 设置页 `#updatePlate`；`page-update` 只剩游戏包，改名「游戏更新」 | 无头自检：`dock-five` / `settings-two-checks` / `update-no-rads-plate`；`#setCheckKmod` 已不存在 |
+| RARDS 更新的进度就地显示（进度条 + 细节 + 取消 + 日志尾），弹窗只负责说「有新版本」 | 设置页 `#radsProg`；`radsRender` 改看 `r.busy` / `r.prog`；弹窗「现在更新」→ `go('settings')` + `radsRun(true)` | `rads-inline-progress` / `rads-progress` / `rads-installed`；截图 `docs/screenshots/settings-progress.png` |
+| 被动检查：每次打开应用一次，之后每 2 小时一次（去掉 12 小时 + `localStorage` 卡点） | `RADS_AUTO_MS = 2h`；`radsAutoCheck` 启动即查 + `setInterval`；开屏没关就 4 秒后再看 | 代码路径；真机看「冷启动 2–3 秒后查一次」 |
+| 模组发现进底栏（五个窗口），索引加 jsDelivr 兜底 | `TABS` 加 `discover`；`#page-discover` 改成 tab 页；`Catalog.INDEX_URLS`（直连 → jsDelivr → gh-proxy） | `dock-five` / `discover-tab` / `discover-count`；`CatalogTest` 真索引 56 条全绿 |
+| 更新日志改成手写时间线（V0.2 test 到现在，含早期横屏版），不再照搬 GitHub | `assets/changelog.json` 补到 15 条 + `section` 分隔；`renderChangelog` 画时间线；`build-ui.py` 把同一份 JSON 灌进 `FALLBACK_CHANGELOG`（预览也看真数据） | `changelog-page`（≥5 条）/ `changelog-old-section` / `changelog-date-cn` / `changelog-row`；截图 `docs/screenshots/changelog.png` |
+| 关于里补制作组（制作 / UI、作者主页、特别感谢、开源地址）；kmod 上游检查挪到「关于」 | 设置页 `#setAuthorPage` / `#setRepo` / `#aboutKmodRow`；`checkSelfUpdate` 只查 kmod 上游 | `credits-rows`；点作者主页 / 开源地址走 `openInBrowser` |
+| 新版弹窗的说明优先用包里那份手写日志 | `changelogNotes()`（`assets/changelog.json` 里这一版的 `title` + items），没有才退回 release 说明 | `rads-notes-local`（弹窗里出现「界面减法」） |
+| 空响语料换新（用户新发的一份） | `assets/text`（65 行） | 设置页点空响能换句；`pickRandomLine` 不变 |
+
+> 没动的：小包格式与流水线（`RardsSelfUpdate` / `make-payload.py`）、游戏包端内注入（P0-3）、
+> `payload.json` 字段、签名钥匙。0.6.2 的小包只换 `classes2.dex` / `assets/manager.html` /
+> `assets/changelog.json` / `assets/text` 这几项。
 
 ---
 
@@ -153,6 +179,11 @@ RARDS-payload-<版本>.zip        几 MB，payload.json（内嵌，无 zip 段�
   APK 1.23 GB 上传实测 **2.49 MB/s、493 秒**。
 - 发布后跑 `tools/javatest/LiveCheck.java` 用**端上同一份代码**验一遍线上包（15 条断言，
   含「下小包 → 换文件 → 重签 → 和整包逐条目一致」），见 §2 的收尾命令。
+- **0.6.2 出包记录（2026-12-06，还没发）**：`out/RARDS-0.6.2.apk` 1228.9 MB，
+  SHA-256 `71dabe0e…1c2dcc`；小包 `out/payload/RARDS-payload-0.6.2.zip` **532.1 KB**（4 个文件：
+  `classes2.dex` / `assets/manager.html` / `assets/changelog.json` / `assets/text`）。
+  桌面端到端：0.6.1 + 小包 → 产物与整包 0.6.2 **逐条目一致**，7.9 秒；
+  出包 + 小包 → `apksigner verify`（v3）通过、`zipalign -c -p 4` 通过。
 
 ---
 
@@ -160,10 +191,11 @@ RARDS-payload-<版本>.zip        几 MB，payload.json（内嵌，无 zip 段�
 
 | 项 | 现在到哪一步 | 怎么收尾 |
 |---|---|---|
-| 0.6.1 真机回归 | 桌面 + 无头验证全过；**没有连着的设备**（`adb devices` 空） | 按 [TESTING.md](TESTING.md)「五·五 / 五·六 / 五·七」走一遍，重点是详情页、发现页、横屏、RARDS 小包自更新 |
-| 端内更新真机跑一遍 | 注入 / 签名 / 清单在桌面验证过；下载 + `PackageInstaller` 只能真机 | 装 0.6.0，进 设置 → 检查更新 → 游戏包（KARDS）：检查 → 下载 → 注入 → 安装；失败时导出日志（`update/` 目录、安装器状态码都会进日志） |
-| RARDS 小包自更新的真机那一步 | 桌面端到端只差 `PackageInstaller`：0.6.0 + 小包 = 0.6.1 整包（逐条目一致），`apksigner verify` 通过 | 在真机上「检查 → 更新 RARDS」走一遍：几 MB 下载 → 换文件 → 系统安装器确认 → 重开看版本；另外验「点稍后不再弹」 |
+| 0.6.2 真机回归 | 桌面 + 无头验证全过（自检 50 条）；**没有连着的设备**（`adb devices` 空） | 按 [TESTING.md](TESTING.md)「五·五 / 五·六 / 五·七」走一遍，重点是设置里两行更新、发现进底栏、制作组、手写更新日志 |
+| 端内更新真机跑一遍 | 注入 / 签名 / 清单在桌面验证过；下载 + `PackageInstaller` 只能真机 | 装 0.6.2，进 设置 →「游戏更新」：检查 → 下载 → 注入 → 安装；失败时导出日志（`update/` 目录、安装器状态码都会进日志） |
+| RARDS 小包自更新的真机那一步 | 桌面端到端只差 `PackageInstaller`：0.6.1 + 小包 = 0.6.2 整包（逐条目一致），`apksigner verify` 通过 | 在真机上点设置那一行「RARDS 更新」：几 MB 下载 → 换文件 → 系统安装器确认 → 重开看版本；另外验「点稍后不再弹」「开应用 2–3 秒后自己查」 |
 | 真机网络下的发布源 | `api.github.com` 在国内常被墙；`Catalog.download` 有 `gh-proxy.com` 兜底，`queryRards` 只有直连 | 桌面已经用线上 release 走通（`LiveCheck` 15/15）；真机上再试一次，如果 `api.github.com` 不通，界面会显示「查不到」，这时需要给 release 元数据也加代理（TODO，见 §3.5） |
+| 真机网络下的模组索引 | 0.6.2 加了 jsDelivr 兜底（直连 → jsDelivr → gh-proxy），桌面三条都通 | 手机上断掉代理，进「发现」看能不能自己换到 jsDelivr；三条都不通时状态行会把三条线路的错误都列出来 |
 | R-5「打开安全模式会闪退」 | 一直没复现；`logs/app-crash.log` 已经会落盘 | 复现一次，`adb pull .../kmod/logs/app-crash.log` 给栈 |
 | 死代码清理的真机回归 | 编译 + 无头自检过；旧的作弊扫描 / 整合包预览删了 | 按「五·六」点一遍：安装 / 外部打开 / 开关 / 换序 / 删除 / 进游戏 / 闪退回启动器 / 导出日志 |
 
@@ -404,8 +436,9 @@ id 只从包里的 `mod.json` 读，文件名不参与识别——所以 `漂亮
 36. **删 JS 桥要连注解一起删**：`@JavascriptInterface` 行留在原地会挂到下一个方法上，
     编译报 “JavascriptInterface is not a repeatable annotation interface”
 37. **kmod-index 直连常被墙**：`raw.githubusercontent.com` 对 JVM 可能直接 RST；
-    `Catalog` 会在失败后换 `gh-proxy.com`，并记住 10 分钟。相对 icon / cover 走代理时
-    会落在代理域名下，这是有意的
+    0.6.2 起 `Catalog` 按 `INDEX_URLS` 依次试 **直连 → jsDelivr 静态 CDN → gh-proxy**，
+    记住 10 分钟内直连挂过。相对 icon / cover 永远按「真正取到索引的那个地址」解析，
+    所以走代理 / CDN 时会落在那个域名下 —— 这是有意的
 38. **无头自检要看 `temp/preview/manager.html`，不是 iframe**：iframe 里虚拟时间不跑页面定时器，
     `?selftest=1` 要直接开 `manager.html`；截图才用 `temp/preview.html?q=...`
 39. **`adb devices` 空的时候别假装验过真机**：0.6 的下载 / 安装器 / 安全模式三条只能在真机上收尾，
@@ -424,6 +457,16 @@ id 只从包里的 `mod.json` 读，文件名不参与识别——所以 `漂亮
     `KmodStore.RARDS_VERSION` 却停在 `0.5.0`，界面上显示的版本号是错的（0.6.1 修）
 45. **`CatalogTest` 编译要带 `-sourcepath src`**：`Catalog` 引用了 `KmodStore.RARDS_VERSION`，
     只编 `Catalog.java` 会报「找不到符号 KmodStore」
+46. **RARDS 更新不再有自己的页**（0.6.2）：`#page-update` 只剩游戏包，别指望在那里看小包进度；
+    入口是设置里 `#setCheckRads`，进度块是 `#radsProg`（`hidden` 由 `radsRender` 的
+    `r.busy || r.prog` 控制）。`radsRun(quiet)` 的 `quiet` 是给弹窗「现在更新」用的，跳过二次确认
+47. **`FALLBACK_CHANGELOG` 的占位是 `/*__CHANGELOG_JSON__*/[]`**：`build-ui.py` 会把
+    `assets/changelog.json` 灌进去（预览里也能看到真数据）。**注释里别写 `*/`** —— 我第一次
+    把占位写进块注释，直接把整段 JS 截断了
+48. **`localStorage['rads.skip']` 会跨截图保留**：「稍后」记的是版本号，无头截图如果共用
+    `--user-data-dir`，上一轮点过「稍后」的这一版就不弹了 —— 截图前清掉 profile
+49. **`demoSeed` 里的 `radsupd` / `radsrun` / `scroll=` 只是截图开关**：走的是 `/manager.html`
+    的预览路径，别在 APK 里当功能用（真机上没有这些参数）
 
 ---
 
@@ -447,3 +490,5 @@ id 只从包里的 `mod.json` 读，文件名不参与识别——所以 `漂亮
 | 2026-12-05 00:5x 名字 / 图标定稿 | 应用名在 `resources.arsc` 池里等长换成 RARDS（「应用信息」页真机确认）；图标换成 p2 那只戴帽子的蓝 Niko；`assets/video.mp4` 不进 git |
 | 2026-12-05 13:1x 配色 | 强调色灯黄 → 月光青（`--amber #9ecfd2` / 填充 `#2f5a5e`），主按钮、筛选 chip、开关、角标、底栏光晕全部跟着降饱和；`docs/screenshots/*.jpg` 重出 |
 | 2026-12-05 0.6.0（**未上真机**） | 桌面验证：Java 注入器把官方包注成 1.24 GB，`apksigner verify` 过，清单与 Python 流水线逐字节一致，`.so` 4096 对齐；无头自检 32 条全 PASS；`aapt2 badging` 显示 `com.xuewu.xards` / `ModManagerActivity` / `REQUEST_INSTALL_PACKAGES`。真机回归待做（§2） |
+| 2026-12-05 0.6.1（**未上真机**） | 桌面验证：0.6.0 + 小包 = 0.6.1 整包（逐条目一致，约 6 秒）；`PayloadTest` 合成 25 + 真包 7 全绿；`LiveCheck` 打线上 release 15/15；无头自检 38 条全 PASS。真机只剩 `PackageInstaller` 那一下 |
+| 2026-12-06 0.6.2（**未上真机**） | 桌面验证：0.6.1 + 小包（532 KB / 4 文件）= 0.6.2 整包（逐条目一致，7.6 秒）；无头自检 50 条全 PASS；`CatalogTest` 真索引 56 条全绿（三条线路）；`apksigner verify`（v3）/ `zipalign -c -p 4` 通过。真机待验：设置里两行、发现 tab、制作组、手写日志 |

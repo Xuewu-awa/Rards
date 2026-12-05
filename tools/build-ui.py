@@ -12,6 +12,7 @@
 · 检查 JS 里 $() / getElementById 用到的 id 是否都在结构里（防 null 崩）
 · 生成 temp/preview/（manager.html + niko/）给无头浏览器截图用
 """
+import json
 import os
 import re
 import shutil
@@ -38,6 +39,17 @@ def main():
     for marker in ('/*__INLINE_CSS__*/', '/*__INLINE_JS__*/'):
         if marker not in app:
             sys.exit('app.html 缺少占位: ' + marker)
+
+    # 更新日志灌进去当兜底：真机读 assets/changelog.json，浏览器预览读这一份，
+    # 两边内容一样，预览里的页面才不会因为读不到 assets 而空着。
+    marker = '/*__CHANGELOG_JSON__*/[]'
+    if marker not in js:
+        sys.exit('app.js 里少了 FALLBACK_CHANGELOG 占位: ' + marker)
+    changelog = json.loads(read(os.path.join(ROOT, 'assets', 'changelog.json')))
+    if not isinstance(changelog, list) or not changelog:
+        sys.exit('assets/changelog.json 应该是非空数组')
+    js = js.replace(marker, '/*__CHANGELOG_JSON__*/' +
+                    json.dumps(changelog, ensure_ascii=False, indent=2))
 
     out = app.replace('/*__INLINE_CSS__*/', css.rstrip() + '\n')
     out = out.replace('/*__INLINE_JS__*/', js.rstrip() + '\n')

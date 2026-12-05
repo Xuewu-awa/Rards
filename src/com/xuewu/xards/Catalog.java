@@ -56,10 +56,12 @@ import java.util.Set;
  * <p>下载那一半同样是「先校验、再落地、不对就删」：只认 https，只认带 sha256 的包，
  * 边下边算 SHA-256，对不上就把文件删掉再报错（绝不把一个没验过的包留在缓存里）。
  *
- * <p>线路：直连 GitHub 优先，不通就套一次 {@code https://gh-proxy.com/} 代理（和上游
- * {@code net.rs::mirrored} 同一个前缀规则，只认 github.com / raw.githubusercontent.com /
- * api.github.com）。国内直连 github.com 基本不通，所以挂过一次之后 10 分钟内直接走代理；
- * 反正落地前要过 SHA-256，走哪条线路都不影响「包对不对」。
+ * <p>线路：索引按 {@link #INDEX_URLS} 的顺序一条条试 —— 直连 GitHub 优先，不通就换 jsDelivr
+ * 的静态 CDN（{@code cdn.jsdelivr.net/gh/<仓库>@<分支>/…}，国内一般能通），再不通才套
+ * {@code https://gh-proxy.com/} 代理（和上游 {@code net.rs::mirrored} 同一个前缀规则，只认
+ * github.com / raw.githubusercontent.com / api.github.com）。相对地址（图标 / 包地址）永远按
+ * <b>真正取到索引的那个地址</b>解析，所以换线路不会把下载引到别处去。直连挂过一次之后
+ * 10 分钟内直接走代理；反正落地前要过 SHA-256，走哪条线路都不影响「包对不对」。
  *
  * <p><b>为什么不用 org.json：</b>这个类要能在普通桌面 JDK 上跑（那里没有 org.json，
  * {@code android.jar} 里的 org.json 是运行时抛异常的桩）。所以 JSON 的读和写都由下面
@@ -74,6 +76,18 @@ final class Catalog {
     /** 上游索引地址。 */
     static final String DEFAULT_INDEX =
             "https://raw.githubusercontent.com/CCB-TEAM/kmod-index/main/index.json";
+
+    /**
+     * 索引的几条线路，按顺序试：直连 → jsDelivr 静态 CDN → gh-proxy。
+     *
+     * <p>换线路只影响「这份 JSON 从哪个地址取」，取到之后相对地址一律按那个地址解析
+     * （见 {@link #resolve}），所以三条线路读到的索引内容一样、下载目标也一样。
+     */
+    private static final String[] INDEX_URLS = {
+            DEFAULT_INDEX,
+            "https://cdn.jsdelivr.net/gh/CCB-TEAM/kmod-index@main/index.json",
+            "https://gh-proxy.com/" + DEFAULT_INDEX,
+    };
 
     /** 直连不通时用的 GitHub 代理（和上游 {@code net.rs::mirrored} 一个前缀）。 */
     private static final String MIRROR = "https://gh-proxy.com/";
@@ -147,46 +161,50 @@ final class Catalog {
                 }
             }
         }
-        String direct = DEFAULT_INDEX;
-        String through = mirrored(direct);
-        boolean mirrorable = !through.equals(direct);
-        String text = null;
-        String directError = null;
-        String source = direct;
-        if (!mirrorable || !githubLooksDown()) {
+        StringBuilder errors = new StringBuilder();
+        for (int i = 0; i < INDEX_URLS.length; i++) {
+            String url = INDEX_URLS[i];
+            // 直连刚挂过：这一轮别白等一次连接超时，直接从后面的线路开始
+            if (i == 0 && githubLooksDown()) {
+                appendError(errors, "直连", "上次没通");
+                continue;
+            }
+            String text;
             try {
-                text = getText(direct, timeoutMs);
-                githubDownAt = 0;
+                text = getText(url, timeoutMs);
             } catch (Throwable t) {
-                directError = message(t);
-                if (mirrorable) {
+                appendError(errors, label(i), message(t));
+                if (i == 0) {
                     githubDownAt = System.currentTimeMillis();
                 }
+                continue;
             }
-        }
-        if (text == null && mirrorable) {
-            // 直连不通就走代理，和 store.rs::get_text 一样只重试一次
-            try {
-                text = getText(through, timeoutMs);
-                source = through;
-            } catch (Throwable t) {
-                String viaError = "代理：" + message(t);
-                return errorJson(directError == null ? viaError
-                        : "直连：" + directError + "；" + viaError);
+            githubDownAt = 0;
+            // 相对地址按「真正取到索引的那个地址」解析（见 resolve）
+            Norm norm = normalizeTo(text, url);
+            if (norm.ok) {
+                // 只有成功的结果才进缓存：失败了下次点还应该真的再试一次
+                synchronized (CACHE_LOCK) {
+                    cacheJson = norm.json;
+                    cacheAt = System.currentTimeMillis();
+                }
             }
+            // 格式不对是数据的问题，换线路读到的是同一份 JSON，没必要再试
+            return norm.json;
         }
-        if (text == null) {
-            return errorJson(directError == null ? "读不到索引" : directError);
+        return errorJson(errors.length() == 0 ? "读不到索引" : errors.toString());
+    }
+
+    /** 出错时给用户看的线路名（和 {@link #INDEX_URLS} 一一对应）。 */
+    private static String label(int index) {
+        return index == 0 ? "直连" : (index == 1 ? "jsDelivr" : "代理");
+    }
+
+    private static void appendError(StringBuilder out, String label, String error) {
+        if (out.length() > 0) {
+            out.append('；');
         }
-        Norm norm = normalizeTo(text, source);
-        if (norm.ok) {
-            // 只有成功的结果才进缓存：失败了下次点还应该真的再试一次
-            synchronized (CACHE_LOCK) {
-                cacheJson = norm.json;
-                cacheAt = System.currentTimeMillis();
-            }
-        }
-        return norm.json;
+        out.append(label).append('：').append(error == null ? "失败" : error);
     }
 
     /**

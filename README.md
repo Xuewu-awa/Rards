@@ -23,9 +23,10 @@ RARDS 不修改游戏的 `classes.dex`、不动资源、不改服务器。它做
 启动器和游戏**不在一起跑**：启动器在 `:launcher` 进程，kmod 和游戏在主进程。
 所以游戏闪退了，启动器还活着，系统直接把你切回 RARDS 并弹出崩溃打印单，不用再重新打开。
 
-## 两种更新（0.6.1 起）
+## 两种更新（0.6.1 起，0.6.2 起都在设置里）
 
-更新分成两件事，别搞混：**RARDS 自己**的更新只看我们的代码，**游戏包**的更新才碰那 1.2 GB。
+更新分成两件事，别搞混：**RARDS 自己**的更新只看我们的代码（kmod 内嵌在里面，一起换），
+**游戏包**的更新才碰那 1.2 GB。检查更新就是**设置里那两行**，点一下就知道有没有新版。
 
 ### RARDS 本体：几 MB 的小包
 
@@ -37,8 +38,9 @@ GitHub release（payload.json + RARDS-payload-x.y.z.zip，只有几 MB）
   → 同一把 testkey 重签 → 交给系统安装器
 ```
 
-- 启动后 12 小时一次**静默检查**，有新版才弹「RARDS x.y.z 可用」；点过「稍后」的那一版不再弹。
-  真正下载 / 换文件 / 安装要用户点「现在更新」——不偷偷装。
+- **每次打开应用查一次，之后每 2 小时一次**（静默）；有新版才弹「RARDS x.y.z 可用」，
+  点过「稍后」的那一版不再弹。真正下载 / 换文件 / 安装要用户点「现在更新」——不偷偷装。
+- 进度就地显示在设置那块盘子里（下载 → 换文件 → 签名 → 安装），不再是「先去更新页」。
 - 游戏数据（pak / `libUnreal.so`）**一个字节都不动**：小包换完，和整包出一份的结果逐条目一致
   （`tools/javatest/PayloadTest.java` 桌面验证到 CRC 级）。
 - 峰值要 ≈2.6 GB 空闲（已装的包 1.2 GB + 新包 1.2 GB），不够会先提示；
@@ -59,32 +61,35 @@ GitHub release（payload.json + RARDS-payload-x.y.z.zip，只有几 MB）
 
 ## 现在的样子
 
-- **竖屏四窗口**：首页 / 模组 / 日志 / 设置；模组详情、发现、更新、更新日志是子页。
+- **竖屏五窗口**：首页 / 模组 / **发现** / 日志 / 设置；模组详情、游戏更新、更新日志是子页。
 - **主题是 OneShot 的 Niko**：夜底色、**月光青**的强调色、大幅插画、纸片留言。`RARDS` 字标、小标签、
   页码用 5×7 像素字；中文标题、正文和插画保持平滑，像素只做 OS 的壳。
 - **模组详情页**：状态、说明、ID / 版本 / 作者 / 大小 / 依赖 / 权限，pak 还有索引 / 加密 / 顺序 /
   冲突下钻 / 深度校验；包里带 pak 的会显示「包含 N 个 pak」。
-- **平板 / 横屏**：宽屏下模组、设置、更新日志都是两栏；启动器不再锁竖屏。
+- **平板 / 横屏**：宽屏下模组、发现两列，设置、详情两栏；启动器不再锁竖屏。
 - 开屏是居中的免责声明纸片；崩溃报告和模组设置是纸片，装载页是提灯注水进度。
 - 界面是 `assets/manager.html`，纯 HTML/CSS/JS，无外部依赖（不用 CDN）。
 
 | 窗口 | 窗口 |
 |---|---|
 | ![开屏](docs/screenshots/welcome.jpg)<br>**开屏 / 免责声明** | ![日志](docs/screenshots/logs.jpg)<br>**日志** |
-| ![设置](docs/screenshots/settings.jpg)<br>**设置** | ![崩溃](docs/screenshots/error.jpg)<br>**崩溃打印单** |
+| ![设置](docs/screenshots/settings.jpg)<br>**设置**（更新就两行） | ![制作组](docs/screenshots/settings-about.jpg)<br>**关于 / 制作组** |
 
-0.6 的新页（子页，左上角返回）：
+0.6 新增的页：
 
 | 页面 | 页面 |
 |---|---|
-| ![模组详情](docs/screenshots/detail.png)<br>**模组详情**（冲突 / 深度校验 / 包含 pak） | ![发现](docs/screenshots/discover.png)<br>**发现**（kmod-index） |
-| ![更新](docs/screenshots/update.png)<br>**更新**（上：RARDS 小包 / 下：游戏整包） | ![更新日志](docs/screenshots/changelog.png)<br>**更新日志** |
+| ![模组详情](docs/screenshots/detail.png)<br>**模组详情**（冲突 / 深度校验 / 包含 pak） | ![发现](docs/screenshots/discover.png)<br>**发现**（底栏第三格，kmod-index） |
+| ![游戏更新](docs/screenshots/update.png)<br>**游戏更新**（官方包 → 注入 → 重签） | ![更新日志](docs/screenshots/changelog.png)<br>**更新日志**（手写时间线，V0.2 到现在） |
 
 ![新版弹窗](docs/screenshots/update-modal.png)
-**RARDS 新版弹窗**：只检测，点「现在更新」才下小包、换文件、装。
+**RARDS 新版弹窗**：只检测；说明优先用包里那份手写日志，点「现在更新」才下小包。
+
+![更新进度](docs/screenshots/settings-progress.png)
+**进度就在设置里**：下载 / 换文件 / 签名 / 安装都长在「RARDS 更新」那一行下面，不再单独占一页。
 
 ![平板两栏](docs/screenshots/tablet.png)
-**平板 / 横屏**：模组、发现两列，设置、更新日志两栏，详情左信息右动作。
+**平板 / 横屏**：模组、发现两列，设置、详情两栏。
 
 <details>
 <summary>更多：模组设置 / 空状态 / 装载页</summary>
@@ -92,7 +97,7 @@ GitHub release（payload.json + RARDS-payload-x.y.z.zip，只有几 MB）
 | 还是一些窗口 | |
 |---|---|
 | ![模组设置](docs/screenshots/sheet.jpg)<br>**模组设置** | ![空状态](docs/screenshots/empty.jpg)<br>**空状态** |
-| ![装载](docs/screenshots/loading.jpg)<br>**装载** | |
+| ![装载](docs/screenshots/loading.jpg)<br>**装载** | ![崩溃](docs/screenshots/error.jpg)<br>**崩溃打印单** |
 
 </details>
 
@@ -149,13 +154,13 @@ python tools/inject.py --src kards.apk --out build/tmp/RARDS-base.apk
 pwsh -File tools/build.ps1 -ReleaseRepo Xuewu-awa/Rards
 
 # 3. 塞我们的东西 + 补 SEND / 装权限 / 拆进程 + 对齐 + 签名
-pwsh -File tools/make-apk.ps1 -Out out/RARDS-0.6.1.apk
+pwsh -File tools/make-apk.ps1 -Out out/RARDS-0.6.2.apk
 
 # 4. 一键出包：APK + 校验值 + release 说明 + 小包（端内自更新用）
 #    小包 = out\RARDS-<上一版>.apk → 这一版的差量，缺上一版就跳过
-pwsh -File tools/release.ps1 -Version 0.6.1
-pwsh -File tools/release.ps1 -Version 0.6.1 -From out/RARDS-0.6.0.apk   # 指定上一版
-pwsh -File tools/release.ps1 -Version 0.6.1 -Publish                    # 装了 gh 才真发
+pwsh -File tools/release.ps1 -Version 0.6.2
+pwsh -File tools/release.ps1 -Version 0.6.2 -From out/RARDS-0.6.1.apk   # 指定上一版
+pwsh -File tools/release.ps1 -Version 0.6.2 -Publish                    # 装了 gh 才真发
 ```
 
 官方包：<https://res-apkrds.kards.com.cn/download/cbd/kards.apk>（仓库里那份 `kards.apk` 就是它，
@@ -186,8 +191,8 @@ src/com/xuewu/xards/
 manager.html                生成物，打包时放进 assets/
 ui/                         界面源（app.html / style.css / app.js）
 assets/icon/rards.png       桌面图标（出包时换掉底包里那张图，arsc 不动）
-assets/text                 空响语料（一句一行，旧包带过来的，别删）
-assets/changelog.json       更新日志（界面里那一页读它）
+assets/text                 空响语料（一句一行；0.6.2 换成用户新整理的那份，65 行）
+assets/changelog.json       更新日志（界面里那一页读它；0.6.2 起是手写时间线）
 assets/video.mp4 等         旧横屏界面用的资源（40MB）。video.mp4 在 .gitignore 里，
                             clone 下来缺它就用 `-SkipLegacy` 出包
 assets/niko/                主题图（scene-*.jpg / pet.png / paper.jpg / grain.png）
@@ -216,12 +221,15 @@ third_party/kmod/0.4.1/     内嵌的 kmod 库（MIT，含 LICENSE）
 
 - **RARDS 自己**（日常更新走这条）：发布源是 `Xuewu-awa/Rards` 的 GitHub release
   （<https://github.com/Xuewu-awa/Rards/releases>）。端上读 `payload.json`（几 KB）知道有没有新版、
-  小包多大，用户点「更新 RARDS」才下 `RARDS-payload-x.y.z.zip`（几 MB），换掉已装包里我们自己的
-  文件、重签、装。
-- **游戏本体**（官方强制更新时才用）：设置 →「检查更新」进更新页，检查官方包版本
-  （只下 3 小段，约 100 KB）；有新包就在手机上直接下载 1.2 GB + 注入 + 重签 + 安装（P0-3）。
-- **kmod**：设置页「kmod 加载器」点一下会去 GitHub 读上游 latest release（标题里认 loader 版本），
-  显示「0.4.1 · 最新」还是「上游 0.4.2」。换 kmod 要重新出包（会随下一次 RARDS 小包发出去）。
+  小包多大；入口就是**设置里那一行「RARDS 更新」**（开应用查一次 + 之后每 2 小时一次），
+  用户点「现在更新」才下 `RARDS-payload-x.y.z.zip`（几 MB），换掉已装包里我们自己的文件、
+  重签、装，进度就地显示在同一块盘子里。
+- **kmod**：内嵌在包里，**随 RARDS 一起更新**。设置 → 关于里的「kmod 加载器」点一下会去 GitHub 读
+  上游 latest release（标题里认 loader 版本），显示「0.4.1 · 最新」还是「上游 0.4.2」；
+  上游有了也得等下一版 RARDS 出包带上。
+- **游戏本体**（官方强制更新时才用）：设置里那一行「游戏更新」，点一下只查官方包版本
+  （只下 3 小段，约 100 KB）；有新包自动跳到「游戏更新」页，在手机上直接下载 1.2 GB + 注入 +
+  重签 + 安装（P0-3）。
 
 ## 许可
 
